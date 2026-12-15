@@ -36,6 +36,9 @@ class ClauseSegmenter {
     /// True when every word heard so far has been released.
     bool idle(std::string_view transcript) const;
 
+    /// What has been heard but not released yet, cleaned up.
+    std::string pending(std::string_view transcript) const;
+
     /// Strips surrounding connectors, fillers and punctuation: "and then, open Notes," -> "open Notes".
     static std::string clean(std::string_view text);
 

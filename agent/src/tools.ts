@@ -93,8 +93,10 @@ export class Toolbox {
     return result.ok ? { content } : { content, isError: true };
   }
 
-  async #allowed(question: Question | undefined): Promise<Reply | undefined> {
+  async #allowed(question: Question | undefined, aboutWindow = true): Promise<Reply | undefined> {
     if (!question) return undefined;
+    // Nobody can say yes to something they cannot see.
+    if (aboutWindow) await this.#with.desktop.run("show");
     const answer = await this.#with.confirmations.ask(question);
     if (answer === true) return undefined;
     if (answer === "silence") return problem("The user was asked whether this is all right and did not answer, so it was not done. Say so, and leave it.");
@@ -198,7 +200,7 @@ export class Toolbox {
         this.#inTurn(extra, "Looking for the app", () => desktop.run("apps"))),
 
       tool("shell", "Run a Terminal command (zsh). For what has no better tool, such as the volume (osascript -e 'set volume output volume 40'), files in bulk or system information. Anything that changes something is shown to the user first.", { command: z.string() }, ({ command }, extra) =>
-        this.#inTurn(extra, "Running a command", async () => (await this.#allowed(checkShell(command))) ?? runShell(command))),
+        this.#inTurn(extra, "Running a command", async () => (await this.#allowed(checkShell(command), false)) ?? runShell(command))),
     ];
   }
 }

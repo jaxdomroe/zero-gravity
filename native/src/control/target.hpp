@@ -74,6 +74,9 @@ NSRunningApplication* frontmostApp();
 /// Puts an app in front of all others.
 bool bringToFront(pid_t pid);
 
+/// Gives an app the keyboard without putting its windows over the others.
+void returnKeyboard(pid_t pid);
+
 /// Number of the window behind an Accessibility element, or 0.
 CGWindowID windowNumber(id element);
 

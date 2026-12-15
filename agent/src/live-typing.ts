@@ -23,9 +23,12 @@ export class LiveTyping {
   /** Where typing must wait for the complete text, such as a terminal, in which a line break runs a command. */
   readonly #allowed: () => boolean;
 
-  constructor(desktop: Desktop, allowed: () => boolean) {
+  readonly #started: () => void;
+
+  constructor(desktop: Desktop, allowed: () => boolean, started: () => void = () => {}) {
     this.#desktop = desktop;
     this.#allowed = allowed;
+    this.#started = started;
   }
 
   open(id: string, after: Iterable<string>): void {
@@ -65,6 +68,7 @@ export class LiveTyping {
   }
 
   #begin(into: number, replace: boolean): Promise<CommandResult> {
+    this.#started();
     return this.#desktop.run("type_begin", { into, replace });
   }
 

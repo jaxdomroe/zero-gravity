@@ -39,6 +39,7 @@ const WordSet kDictation = {"type", "write", "enter", "search", "reply", "text",
 
 const WordSet kConnectors = {"and", "then", "next", "also", "now", "finally", "afterwards", "plus"};
 const WordSet kFillers = {"uh", "um", "er", "hmm", "mm", "mhm", "uhm", "so", "okay", "ok", "well", "please"};
+const WordSet kAnswers = {"okay", "ok", "mhm", "please"};
 
 // "Actually, pause it" - these belong to the instruction that follows them.
 const WordSet kCorrections = {"actually", "no", "wait", "sorry", "oh", "instead", "never", "nevermind", "mind"};
@@ -181,8 +182,8 @@ std::string ClauseSegmenter::clean(std::string_view text) {
                                     [](unsigned char c) { return std::isalnum(c) || c >= 0x80; });
     if (!spoken) return {};
     if (start >= words.size()) {
-        // Only connectors and fillers. "Okay" can still be an answer, so keep a lone one.
-        if (words.size() != 1 || in(kConnectors, words[0])) return {};
+        // Only connectors and fillers. A lone "okay" can still be an answer.
+        if (words.size() != 1 || !in(kAnswers, words[0])) return {};
         return words[0].text;
     }
     std::string_view body = text.substr(words[start].begin);
@@ -229,6 +230,10 @@ std::vector<Clause> ClauseSegmenter::finish(std::string_view transcript) {
         clauses.push_back({std::move(text), Clause::Reason::End});
     consumed_ = transcript.size();
     return clauses;
+}
+
+std::string ClauseSegmenter::pending(std::string_view transcript) const {
+    return clean(transcript.substr(std::min(consumed_, transcript.size())));
 }
 
 bool ClauseSegmenter::idle(std::string_view transcript) const { return split(transcript, consumed_).empty(); }

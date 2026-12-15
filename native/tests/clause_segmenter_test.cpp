@@ -114,6 +114,7 @@ TEST(drops_fillers) {
     expect("Um, so open Notes", {"open Notes"});
     expect("and then", {});
     expect("um uh", {});
+    expect("uh", {}); // What is left of a word when the transcript starts over in the middle of it.
     expect("Yes.", {"Yes."});
     expect("Okay", {"okay"});
 }

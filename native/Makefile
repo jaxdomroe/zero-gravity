@@ -2,17 +2,17 @@
 #
 #   make            build the app binary
 #   make test       build and run the unit tests
-#   make integration  drive a real browser window in the background (needs permissions, see the test)
+#   make integration  drive a real browser window beside a stand-in for the user (needs permissions)
 #   make clean      remove build output
 
-ROOT      := $(abspath ..)
-OUT       := $(ROOT)/build/native
+# Relative, because make cannot handle the spaces that the full path may contain.
+OUT       := ../build/native
 MIN_MACOS := 14.0
 
 CXX       := clang++
 CXXFLAGS  := -std=c++20 -O3 -Wall -Wextra -Wno-unused-parameter -fobjc-arc \
              -mmacosx-version-min=$(MIN_MACOS) -Isrc -MMD -MP
-FRAMEWORKS := Accelerate AVFoundation Carbon Cocoa CoreML CoreGraphics QuartzCore ScreenCaptureKit
+FRAMEWORKS := Accelerate AVFoundation Carbon Cocoa CoreML CoreGraphics QuartzCore ScreenCaptureKit ServiceManagement CoreAudio
 LDFLAGS   := -mmacosx-version-min=$(MIN_MACOS) $(addprefix -framework ,$(FRAMEWORKS))
 
 APP_SRC   := $(wildcard src/*/*.cpp src/*/*.mm)

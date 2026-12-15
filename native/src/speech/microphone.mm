@@ -1,7 +1,17 @@
 #include "speech/microphone.hpp"
 
+#import <CoreAudio/CoreAudio.h>
+
 namespace zg {
 namespace {
+
+AudioDeviceID currentInput() {
+    AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof device;
+    AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device);
+    return device;
+}
 
 AVAudioFormat* speechFormat() {
     return [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:16000 channels:1 interleaved:NO];
@@ -32,9 +42,13 @@ struct Microphone::Impl {
     Handler handler;
     AVAudioEngine* engine;
     id observer;
+    AudioDeviceID device = kAudioObjectUnknown;
     bool running = false;
 
+    /// Sets everything up without switching the microphone on, so that the first word is not lost to it later.
     NSString* open() {
+        close();
+        device = currentInput();
         engine = [AVAudioEngine new];
         AVAudioInputNode* input = engine.inputNode;
         AVAudioFormat* format = [input outputFormatForBus:0];
@@ -46,12 +60,22 @@ struct Microphone::Impl {
                     bufferSize:static_cast<AVAudioFrameCount>(format.sampleRate * 0.04)
                         format:format
                          block:^(AVAudioPCMBuffer* buffer, AVAudioTime*) { handler(convert(converter, buffer)); }];
-        NSError* error = nil;
-        if (![engine startAndReturnError:&error]) return error.localizedDescription;
+        [engine prepare];
         return nil;
     }
 
+    NSString* run() {
+        NSString* problem = engine && device == currentInput() ? nil : open();
+        if (problem) return problem;
+        NSError* error = nil;
+        if ([engine startAndReturnError:&error]) return nil;
+        // Something about the device may have changed since it was set up.
+        if ((problem = open())) return problem;
+        return [engine startAndReturnError:&error] ? nil : error.localizedDescription;
+    }
+
     void close() {
+        if (!engine) return;
         [engine.inputNode removeTapOnBus:0];
         [engine stop];
         engine = nil;
@@ -67,20 +91,24 @@ Microphone::Microphone(Handler handler) : impl_(std::make_unique<Impl>()) {
                     object:nil
                      queue:NSOperationQueue.mainQueue
                 usingBlock:^(NSNotification* note) {
-                    if (!impl->running || note.object != impl->engine) return;
+                    if (note.object != impl->engine) return;
                     impl->close();
-                    impl->open();
+                    if (impl->running) impl->run();
                 }];
 }
 
 Microphone::~Microphone() {
     [NSNotificationCenter.defaultCenter removeObserver:impl_->observer];
-    stop();
+    impl_->close();
+}
+
+void Microphone::prepare() {
+    if (!impl_->running && !impl_->engine && impl_->open()) impl_->close();
 }
 
 NSString* Microphone::start() {
     if (impl_->running) return nil;
-    NSString* problem = impl_->open();
+    NSString* problem = impl_->run();
     if (problem) impl_->close();
     impl_->running = !problem;
     return problem;
@@ -90,6 +118,7 @@ void Microphone::stop() {
     if (!impl_->running) return;
     impl_->running = false;
     impl_->close();
+    prepare();
 }
 
 std::vector<float> readAudioFile(NSString* path) {

@@ -17,6 +17,9 @@ class Microphone {
     explicit Microphone(Handler handler);
     ~Microphone();
 
+    /// Makes the next `start` quicker. Needs the Microphone permission, does not open the microphone.
+    void prepare();
+
     /// @return nil, or why the microphone could not be opened.
     NSString* start();
     void stop();
