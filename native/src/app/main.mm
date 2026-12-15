@@ -41,7 +41,8 @@ int main(int argc, char** argv) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         zg::Accessibility::enableEverywhere();
         static zg::CursorOverlay cursor;
-        static zg::Executor executor(cursor);
+        static zg::UserActivity activity;
+        static zg::Executor executor(cursor, activity);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             runCommands(executor);
             [NSThread sleepForTimeInterval:0.6];

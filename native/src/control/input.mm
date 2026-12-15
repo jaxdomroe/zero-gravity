@@ -1,9 +1,12 @@
 #include "control/input.hpp"
 
 #import <Carbon/Carbon.h>
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+
+#include <dlfcn.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -15,6 +18,9 @@
 #include "core/typing_pacer.hpp"
 
 namespace zg {
+
+using input::Route;
+
 namespace {
 
 /// A private source keeps keys the user is physically holding (such as the talk shortcut) out of our events.
@@ -31,27 +37,78 @@ CGEventSourceRef source() {
 
 void sleepFor(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(seconds)); }
 
-void post(CGEventRef event) {
+void post(CGEventRef event, pid_t pid) {
     CGEventSetIntegerValueField(event, kCGEventSourceUserData, kEventTag);
-    CGEventPost(kCGHIDEventTap, event);
+    if (pid) CGEventPostToPid(pid, event);
+    else CGEventPost(kCGHIDEventTap, event);
     CFRelease(event);
 }
 
-void postMouse(CGEventType type, CGPoint point, CGMouseButton button, int clicks = 1) {
-    CGEventRef event = CGEventCreateMouseEvent(source(), type, point, button);
-    CGEventSetIntegerValueField(event, kCGMouseEventClickState, clicks);
-    CGEventSetFlags(event, static_cast<CGEventFlags>(0));
-    post(event);
+/// Addresses an event to one window. Apps look up its position in that window's own coordinates, which only this
+/// private call can set.
+void addressTo(CGEventRef event, const Address& to, CGPoint point) {
+    static const auto setWindowLocation =
+        reinterpret_cast<void (*)(CGEventRef, CGPoint)>(dlsym(RTLD_DEFAULT, "CGEventSetWindowLocation"));
+    CGEventSetLocation(event, point);
+    if (setWindowLocation) setWindowLocation(event, CGPointMake(point.x - to.frame.origin.x, point.y - to.frame.origin.y));
 }
 
-void postKey(CGKeyCode key, CGEventFlags flags) {
+void postMouse(const Address& to, Route route, CGEventType type, CGPoint point, CGMouseButton button, int clicks = 1) {
+    if (route == Route::Pointer) {
+        CGEventRef event = CGEventCreateMouseEvent(source(), type, point, button);
+        CGEventSetIntegerValueField(event, kCGMouseEventClickState, clicks);
+        CGEventSetFlags(event, static_cast<CGEventFlags>(0));
+        post(event, 0);
+        return;
+    }
+    static std::atomic<NSInteger> number = 0;
+    const bool up = type == kCGEventLeftMouseUp || type == kCGEventRightMouseUp || type == kCGEventMouseMoved;
+    // Cocoa fills in the window details that a bare Core Graphics event lacks.
+    NSEvent* event = [NSEvent mouseEventWithType:static_cast<NSEventType>(type)
+                                        location:NSMakePoint(point.x - to.frame.origin.x, CGRectGetMaxY(to.frame) - point.y)
+                                   modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:to.window
+                                         context:nil
+                                     eventNumber:++number
+                                      clickCount:clicks
+                                        pressure:up ? 0 : 1];
+    CGEventRef copy = CGEventCreateCopy(event.CGEvent);
+    CGEventSetIntegerValueField(copy, kCGMouseEventButtonNumber, button);
+    CGEventSetIntegerValueField(copy, kCGMouseEventWindowUnderMousePointer, to.window);
+    CGEventSetIntegerValueField(copy, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, to.window);
+    addressTo(copy, to, point);
+    post(copy, to.pid);
+}
+
+void postKey(pid_t pid, CGKeyCode key, CGEventFlags flags) {
     for (bool down : {true, false}) {
         CGEventRef event = CGEventCreateKeyboardEvent(source(), key, down);
         CGEventSetFlags(event, flags);
-        post(event);
+        post(event, pid);
         sleepFor(0.008);
     }
 }
+
+/// Remembers where the user's pointer is and puts it back there.
+class BorrowedPointer {
+  public:
+    explicit BorrowedPointer(Route route) : borrowed_(route == Route::Pointer) {
+        CGEventRef current = CGEventCreate(nullptr);
+        home_ = CGEventGetLocation(current);
+        CFRelease(current);
+    }
+    ~BorrowedPointer() {
+        if (!borrowed_) return;
+        sleepFor(0.03);
+        CGWarpMouseCursorPosition(home_);
+        CGAssociateMouseAndMouseCursorPosition(true);
+    }
+
+  private:
+    bool borrowed_;
+    CGPoint home_;
+};
 
 const std::map<std::string, CGKeyCode> kNamedKeys = {
     {"enter", kVK_Return},      {"return", kVK_Return},     {"tab", kVK_Tab},           {"space", kVK_Space},
@@ -95,57 +152,41 @@ bool keyFor(UniChar wanted, CGKeyCode& key, bool& shifted) {
 
 } // namespace
 
-void input::click(CGPoint point, Button button, int count) {
+void input::click(const Address& to, CGPoint point, Button button, int count, Route route) {
     const bool left = button == Button::Left;
     const CGMouseButton which = left ? kCGMouseButtonLeft : kCGMouseButtonRight;
-    CGEventRef current = CGEventCreate(nullptr);
-    const CGPoint home = CGEventGetLocation(current);
-    CFRelease(current);
-
-    postMouse(kCGEventMouseMoved, point, which, 0);
+    BorrowedPointer pointer(route);
+    postMouse(to, route, kCGEventMouseMoved, point, which, 0);
     sleepFor(0.03); // Let the app react to the pointer arriving.
     for (int i = 1; i <= count; ++i) {
-        postMouse(left ? kCGEventLeftMouseDown : kCGEventRightMouseDown, point, which, i);
+        postMouse(to, route, left ? kCGEventLeftMouseDown : kCGEventRightMouseDown, point, which, i);
         sleepFor(0.02);
-        postMouse(left ? kCGEventLeftMouseUp : kCGEventRightMouseUp, point, which, i);
-        sleepFor(0.03);
+        postMouse(to, route, left ? kCGEventLeftMouseUp : kCGEventRightMouseUp, point, which, i);
+        if (i < count) sleepFor(0.03);
     }
-    CGWarpMouseCursorPosition(home);
-    CGAssociateMouseAndMouseCursorPosition(true);
 }
 
-void input::drag(CGPoint from, CGPoint to, const std::function<void(CGPoint)>& onMove, const Cancelled& cancelled) {
-    CGEventRef current = CGEventCreate(nullptr);
-    const CGPoint home = CGEventGetLocation(current);
-    CFRelease(current);
-    postMouse(kCGEventMouseMoved, from, kCGMouseButtonLeft, 0);
+void input::drag(const Address& to, CGPoint from, CGPoint end, const std::function<void(CGPoint)>& onMove,
+                 const Cancelled& cancelled, Route route) {
+    BorrowedPointer pointer(route);
+    postMouse(to, route, kCGEventMouseMoved, from, kCGMouseButtonLeft, 0);
     sleepFor(0.04);
-    postMouse(kCGEventLeftMouseDown, from, kCGMouseButtonLeft);
+    postMouse(to, route, kCGEventLeftMouseDown, from, kCGMouseButtonLeft);
     sleepFor(0.12); // Some apps only start a drag after a short hold.
     constexpr int kSteps = 45;
     CGPoint point = from;
     for (int i = 1; i <= kSteps && !cancelled(); ++i) {
         const double t = static_cast<double>(i) / kSteps, s = t * t * (3 - 2 * t);
-        point = CGPointMake(from.x + (to.x - from.x) * s, from.y + (to.y - from.y) * s);
-        postMouse(kCGEventLeftMouseDragged, point, kCGMouseButtonLeft);
+        point = CGPointMake(from.x + (end.x - from.x) * s, from.y + (end.y - from.y) * s);
+        postMouse(to, route, kCGEventLeftMouseDragged, point, kCGMouseButtonLeft);
         onMove(point);
         sleepFor(0.011);
     }
     sleepFor(0.08);
-    postMouse(kCGEventLeftMouseUp, point, kCGMouseButtonLeft);
-    sleepFor(0.03);
-    CGWarpMouseCursorPosition(home);
-    CGAssociateMouseAndMouseCursorPosition(true);
+    postMouse(to, route, kCGEventLeftMouseUp, point, kCGMouseButtonLeft);
 }
 
-void input::scroll(CGPoint at, double dx, double dy, double seconds, const Cancelled& cancelled) {
-    // Scroll events go to whatever is under the system pointer, so it has to visit for a moment.
-    CGEventRef current = CGEventCreate(nullptr);
-    const CGPoint home = CGEventGetLocation(current);
-    CFRelease(current);
-    CGWarpMouseCursorPosition(at);
-    postMouse(kCGEventMouseMoved, at, kCGMouseButtonLeft, 0);
-
+void input::scroll(const Address& to, CGPoint at, double dx, double dy, double seconds, const Cancelled& cancelled) {
     const int steps = std::max(1, static_cast<int>(seconds * 120));
     double sentX = 0, sentY = 0;
     for (int i = 1; i <= steps && !cancelled(); ++i) {
@@ -156,19 +197,19 @@ void input::scroll(CGPoint at, double dx, double dy, double seconds, const Cance
         if (stepX != 0 || stepY != 0) {
             CGEventRef event = CGEventCreateScrollWheelEvent2(source(), kCGScrollEventUnitPixel, 2,
                                                               static_cast<int32_t>(-stepY), static_cast<int32_t>(-stepX), 0);
-            CGEventSetLocation(event, at);
             CGEventSetIntegerValueField(event, kCGScrollWheelEventIsContinuous, 1);
             CGEventSetFlags(event, static_cast<CGEventFlags>(0));
-            post(event);
+            // The window an event belongs to, and the one under the pointer, under their undocumented numbers.
+            for (int field : {51, 91, 92}) CGEventSetIntegerValueField(event, static_cast<CGEventField>(field), to.window);
+            addressTo(event, to, at);
+            post(event, to.pid);
         }
         sleepFor(1.0 / 120);
     }
     sleepFor(0.02);
-    CGWarpMouseCursorPosition(home);
-    CGAssociateMouseAndMouseCursorPosition(true);
 }
 
-std::string input::press(const std::string& shortcut) {
+std::string input::press(const Address& to, const std::string& shortcut) {
     std::string text = shortcut;
     std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
     text.erase(std::remove(text.begin(), text.end(), ' '), text.end());
@@ -190,7 +231,7 @@ std::string input::press(const std::string& shortcut) {
     if (key.empty()) return "The shortcut has no key besides modifiers: " + shortcut;
 
     if (const auto named = kNamedKeys.find(key); named != kNamedKeys.end()) {
-        postKey(named->second, flags);
+        postKey(to.pid, named->second, flags);
         return {};
     }
     NSString* character = @(key.c_str());
@@ -215,18 +256,18 @@ std::string input::press(const std::string& shortcut) {
         shifted = foundShifted;
     }
     if (!found) return "Unknown key: " + key;
-    postKey(code, flags | (shifted ? kCGEventFlagMaskShift : static_cast<CGEventFlags>(0)));
+    postKey(to.pid, code, flags | (shifted ? kCGEventFlagMaskShift : static_cast<CGEventFlags>(0)));
     return {};
 }
 
-void input::typeCharacter(NSString* character) {
+void input::typeCharacter(const Address& to, NSString* character) {
     std::vector<UniChar> units(character.length);
     [character getCharacters:units.data() range:NSMakeRange(0, character.length)];
     for (bool down : {true, false}) {
         CGEventRef event = CGEventCreateKeyboardEvent(source(), 0, down);
         CGEventKeyboardSetUnicodeString(event, units.size(), units.data());
         CGEventSetFlags(event, static_cast<CGEventFlags>(0));
-        post(event);
+        post(event, to.pid);
     }
 }
 
@@ -235,6 +276,7 @@ struct Typist::Impl {
     std::condition_variable wake, drained;
     std::deque<NSString*> pending;
     LineBreak lineBreak = LineBreak::Return;
+    Address to;
     TypingPacer pacer;
     bool typing = false, quit = false;
     std::thread thread;
@@ -258,10 +300,11 @@ struct Typist::Impl {
                 pending.pop_front();
                 const double delay = pacer.next(pending.size());
                 const LineBreak mode = lineBreak;
+                const Address address = to;
                 lock.unlock();
-                if (![character isEqualToString:@"\n"]) input::typeCharacter(character);
-                else if (mode == LineBreak::Space) input::typeCharacter(@" ");
-                else input::press(mode == LineBreak::Return ? "enter" : "shift+enter");
+                if (![character isEqualToString:@"\n"]) input::typeCharacter(address, character);
+                else if (mode == LineBreak::Space) input::typeCharacter(address, @" ");
+                else input::press(address, mode == LineBreak::Return ? "enter" : "shift+enter");
                 // Keeping a schedule, rather than sleeping a fixed time, absorbs the cost of posting events.
                 due += std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(delay));
                 std::this_thread::sleep_until(due);
@@ -285,11 +328,12 @@ Typist::~Typist() {
     impl_->thread.join();
 }
 
-void Typist::begin(LineBreak lineBreak) {
+void Typist::begin(const Address& to, LineBreak lineBreak) {
     std::lock_guard lock(impl_->mutex);
     impl_->pending.clear();
     impl_->pacer.reset();
     impl_->lineBreak = lineBreak;
+    impl_->to = to;
 }
 
 void Typist::add(NSString* text) {
