@@ -13,6 +13,15 @@
 }
 @end
 
+@interface ZGSwitch : NSSwitch
+@property(copy) void (^onFlip)(bool on);
+@end
+@implementation ZGSwitch
+- (void)flipped {
+    if (self.onFlip) self.onFlip(self.state == NSControlStateValueOn);
+}
+@end
+
 namespace zg {
 namespace {
 
@@ -26,6 +35,32 @@ NSTextField* text(NSString* string, NSFont* font, NSColor* color) {
     return label;
 }
 
+/// A symbol and an explanation on the left, and something to press on the right.
+NSStackView* makeRow(NSString* symbol, NSString* title, NSString* why, NSArray<NSView*>* controls) {
+    NSImageView* icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] ?: [NSImage new]];
+    icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightMedium];
+    icon.contentTintColor = theme::accent();
+    [icon.widthAnchor constraintEqualToConstant:34].active = YES;
+
+    NSStackView* words = [NSStackView stackViewWithViews:@[
+        text(title, [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], NSColor.labelColor),
+        text(why, [NSFont systemFontOfSize:12.5], NSColor.secondaryLabelColor)
+    ]];
+    words.orientation = NSUserInterfaceLayoutOrientationVertical;
+    words.alignment = NSLayoutAttributeLeading;
+    words.spacing = 2;
+    [words.widthAnchor constraintEqualToConstant:320].active = YES;
+
+    NSStackView* line = [NSStackView stackViewWithViews:@[ icon, words ]];
+    line.spacing = 12;
+    line.distribution = NSStackViewDistributionGravityAreas;
+    NSStackView* ending = [NSStackView stackViewWithViews:controls];
+    [ending setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [line addView:ending inGravity:NSStackViewGravityTrailing];
+    [line.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
+    return line;
+}
+
 } // namespace
 
 struct Welcome::Impl {
@@ -34,8 +69,13 @@ struct Welcome::Impl {
         ZGActionButton* button;
         NSImageView* tick;
     };
+    struct Choice {
+        Option option;
+        ZGSwitch* control;
+    };
     NSWindow* window;
     std::vector<Row> rows;
+    std::vector<Choice> choices;
     NSTextField* footer;
     NSTimer* timer;
 
@@ -47,14 +87,15 @@ struct Welcome::Impl {
             row.button.hidden = done;
             row.tick.hidden = !done;
         }
+        for (Choice& choice : choices) choice.control.state = choice.option.on() ? NSControlStateValueOn : NSControlStateValueOff;
         footer.stringValue = all ? @"You’re all set. Hold the right Option key (⌥) and say “Open Safari and go to wikipedia.org”."
-                                 : @"These switches stay in your hands. You can change them any time in System Settings › Privacy & Security.";
+                                 : @"These permissions stay in your hands. You can change them any time in System Settings › Privacy & Security.";
         footer.textColor = all ? theme::accent() : NSColor.secondaryLabelColor;
         footer.font = [NSFont systemFontOfSize:13 weight:all ? NSFontWeightSemibold : NSFontWeightRegular];
     }
 };
 
-Welcome::Welcome(std::vector<Step> steps) : impl_(std::make_unique<Impl>()) {
+Welcome::Welcome(std::vector<Step> steps, std::vector<Option> options) : impl_(std::make_unique<Impl>()) {
     Impl* impl = impl_.get();
     NSStackView* page = [NSStackView new];
     page.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -73,20 +114,6 @@ Welcome::Welcome(std::vector<Step> steps) : impl_(std::make_unique<Impl>()) {
 
     for (Step& step : steps) {
         Impl::Row row{std::move(step), nil, nil};
-        NSImageView* icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:row.step.symbol accessibilityDescription:nil] ?: [NSImage new]];
-        icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightMedium];
-        icon.contentTintColor = theme::accent();
-        [icon.widthAnchor constraintEqualToConstant:34].active = YES;
-
-        NSStackView* words = [NSStackView stackViewWithViews:@[
-            text(row.step.title, [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold], NSColor.labelColor),
-            text(row.step.why, [NSFont systemFontOfSize:12.5], NSColor.secondaryLabelColor)
-        ]];
-        words.orientation = NSUserInterfaceLayoutOrientationVertical;
-        words.alignment = NSLayoutAttributeLeading;
-        words.spacing = 2;
-        [words.widthAnchor constraintEqualToConstant:320].active = YES;
-
         row.button = [ZGActionButton new];
         row.button.title = row.step.button;
         row.button.bezelStyle = NSBezelStylePush;
@@ -98,15 +125,24 @@ Welcome::Welcome(std::vector<Step> steps) : impl_(std::make_unique<Impl>()) {
         row.tick.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:20 weight:NSFontWeightMedium];
         row.tick.contentTintColor = NSColor.systemGreenColor;
 
-        NSStackView* line = [NSStackView stackViewWithViews:@[ icon, words ]];
-        line.spacing = 12;
-        line.distribution = NSStackViewDistributionGravityAreas;
-        NSStackView* ending = [NSStackView stackViewWithViews:@[ row.button, row.tick ]];
-        [ending setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
-        [line addView:ending inGravity:NSStackViewGravityTrailing];
-        [line.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
-        [page addArrangedSubview:line];
+        [page addArrangedSubview:makeRow(row.step.symbol, row.step.title, row.step.why, @[ row.button, row.tick ])];
         impl->rows.push_back(std::move(row));
+    }
+    if (!options.empty()) {
+        NSBox* divider = [NSBox new];
+        divider.boxType = NSBoxSeparator;
+        [divider.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
+        [page addArrangedSubview:divider];
+    }
+    for (Option& option : options) {
+        ZGSwitch* control = [ZGSwitch new];
+        control.target = control;
+        control.action = @selector(flipped);
+        control.accessibilityLabel = option.title;
+        auto change = option.change;
+        control.onFlip = ^(bool on) { change(on); };
+        [page addArrangedSubview:makeRow(option.symbol, option.title, option.why, @[ control ])];
+        impl->choices.push_back({std::move(option), control});
     }
     impl->footer = text(@"", [NSFont systemFontOfSize:13], NSColor.secondaryLabelColor);
     [impl->footer.widthAnchor constraintEqualToConstant:380].active = YES;
@@ -152,6 +188,8 @@ void Welcome::show() {
     [NSApp activateIgnoringOtherApps:YES];
     [impl->window makeKeyAndOrderFront:nil];
 }
+
+void Welcome::refresh() { impl_->refresh(); }
 
 bool Welcome::incomplete() const {
     return std::any_of(impl_->rows.begin(), impl_->rows.end(), [](const Impl::Row& row) { return !row.step.done(); });

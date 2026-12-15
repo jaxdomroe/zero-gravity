@@ -24,6 +24,10 @@ class Microphone {
     NSString* start();
     void stop();
 
+    /// Opens the microphone again if it has gone silent or is no longer the one chosen in System Settings. That happens
+    /// when it stays open for hours: the Mac sleeps, headphones come and go. Call now and then from the main thread.
+    void check();
+
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

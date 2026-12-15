@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Say “Hey Zero Gravity” instead of pressing a key. Off until you switch it on. It listens on the Mac itself, and nothing said before the phrase is sent to Claude
+
 ## 0.1.0 (2026-12-15)
 
 First version.

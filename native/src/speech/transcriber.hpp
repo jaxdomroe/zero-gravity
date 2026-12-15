@@ -30,6 +30,9 @@ class Transcriber {
     /// Starts a new transcript.
     void reset();
 
+    /// Forgets all but the last characters of the text, without interrupting the transcription.
+    void shortenText(size_t length);
+
     /// Everything heard since the last `reset`.
     const std::string& text() const;
 

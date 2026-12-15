@@ -195,6 +195,11 @@ void Transcriber::reset() {
     @autoreleasepool { impl_->reset(); }
 }
 
+void Transcriber::shortenText(size_t length) {
+    std::string& text = impl_->text;
+    if (text.size() > length) text.erase(0, text.size() - length);
+}
+
 const std::string& Transcriber::text() const { return impl_->text; }
 
 double Transcriber::silence() const {
