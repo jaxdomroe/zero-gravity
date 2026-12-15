@@ -231,6 +231,10 @@ std::vector<Clause> ClauseSegmenter::finish(std::string_view transcript) {
     return clauses;
 }
 
+std::string ClauseSegmenter::pending(std::string_view transcript) const {
+    return clean(transcript.substr(std::min(consumed_, transcript.size())));
+}
+
 bool ClauseSegmenter::idle(std::string_view transcript) const { return split(transcript, consumed_).empty(); }
 
 } // namespace zg

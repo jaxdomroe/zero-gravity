@@ -103,6 +103,65 @@ std::string innerText(NSArray* children, int depth) {
     return text;
 }
 
+/// The exact text of part of a web page, spaces included. Only browsers can do this.
+std::string exactText(id page, id element) {
+    CFTypeRef range = nullptr, content = nullptr;
+    AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)page, CFSTR("AXTextMarkerRangeForUIElement"),
+                                               (__bridge CFTypeRef)element, &range);
+    if (!range) return {};
+    AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)page, CFSTR("AXStringForTextMarkerRange"), range, &content);
+    CFRelease(range);
+    NSString* text = @(toString(CFBridgingRelease(content)).c_str());
+    return toString([text stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""]); // Stands for a picture.
+}
+
+/// Text, links and styles flow within a line. Everything else on a page starts a new one.
+bool isInline(NSDictionary* node) {
+    const std::string role = string(node, @"AXRole");
+    if (role == "AXStaticText" || role == "AXImage") return true;
+    const bool style = string(node, @"AXSubrole").find("StyleGroup") != std::string::npos;
+    if (role != "AXLink" && role != "AXButton" && !style) return false;
+    for (id child in node[@"AXChildren"])
+        if (!isInline(fetch(child))) return false;
+    return true;
+}
+
+/// The text of part of a web page, with a line for each paragraph, heading and list item.
+std::string pageText(id page, id target) {
+    const auto deadline = Clock::now() + kFindBudget;
+    std::string out;
+    auto addLine = [&](const std::string& line) {
+        NSString* text = [@(line.c_str()) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (text.length) out += (out.empty() ? "" : "\n") + toString(text);
+    };
+    std::function<void(id, NSDictionary*)> visit = [&](id element, NSDictionary* node) {
+        NSArray* children = node[@"AXChildren"];
+        std::vector<NSDictionary*> nodes;
+        bool flows = true;
+        for (id child in children) {
+            nodes.push_back(fetch(child) ?: @{});
+            flows = flows && isInline(nodes.back());
+        }
+        if (flows) {
+            addLine(exactText(page, element));
+            return;
+        }
+        std::string line;
+        for (NSUInteger i = 0; i < children.count && Clock::now() < deadline; ++i) {
+            if (isInline(nodes[i])) {
+                line += (line.empty() ? "" : " ") + exactText(page, children[i]);
+                continue;
+            }
+            addLine(line);
+            line.clear();
+            visit(children[i], nodes[i]);
+        }
+        addLine(line);
+    };
+    visit(target, fetch(target));
+    return Clock::now() < deadline ? out : exactText(page, target); // A very long page: all of it matters more than its lines.
+}
+
 /// False for text made only of icon-font glyphs, which mean nothing in words.
 bool readable(const std::string& text) {
     for (size_t i = 0; i < text.size(); ++i) {
@@ -467,18 +526,9 @@ std::string Accessibility::text(int id) {
         ::id target = id ? element(id) : (page ?: window);
         if (!target) return {};
 
-        // Browsers can hand over the exact text of any element.
-        for (::id area = page; area;) {
-            CFTypeRef range = nullptr, content = nullptr;
-            AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)area, CFSTR("AXTextMarkerRangeForUIElement"),
-                                                       (__bridge CFTypeRef)target, &range);
-            if (!range) break;
-            AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)area, CFSTR("AXStringForTextMarkerRange"),
-                                                       range, &content);
-            CFRelease(range);
-            const std::string exact = toString(CFBridgingRelease(content));
+        if (page) {
+            const std::string exact = pageText(page, target);
             if (!exact.empty()) return exact;
-            break;
         }
 
         // Otherwise collect it piece by piece, starting a new line wherever the text does.

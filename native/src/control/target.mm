@@ -111,20 +111,23 @@ bool windowsAbove(CGWindowID number, std::vector<Rect>& covers) {
     return false;
 }
 
-/// Puts a window of one app in front while the keyboard stays with another.
-void raiseQuietly(const zg::Address& target, id window, pid_t userPid, CGWindowID userWindow) {
-    using SetFront = OSStatus (*)(ProcessSerial*, uint32_t, uint32_t);
+using SetFront = OSStatus (*)(ProcessSerial*, uint32_t, uint32_t);
+
+bool makeActive(pid_t pid, CGWindowID window, bool withoutWindows) {
     static const auto setFront = lookUp<SetFront>("_SLPSSetFrontProcessWithOptions");
     static const auto serialFor = lookUp<SerialForPid>("GetProcessForPID");
     constexpr uint32_t kUserGenerated = 0x200, kWithoutWindows = 0x400;
-    ProcessSerial agent, user;
-    if (!setFront || !serialFor || serialFor(target.pid, &agent) != noErr || serialFor(userPid, &user) != noErr) {
-        zg::axPerform(window, @"AXRaise");
-        return;
-    }
+    ProcessSerial serial;
+    return setFront && serialFor && serialFor(pid, &serial) == noErr &&
+           setFront(&serial, window, withoutWindows ? kWithoutWindows : kUserGenerated) == noErr;
+}
+
+/// Puts a window of one app in front while the keyboard stays with another.
+void raiseQuietly(const zg::Address& target, id window, pid_t user) {
     // macOS only raises windows of the active app, so it is made active for a few hundredths of a second.
-    setFront(&agent, target.window, kUserGenerated);
+    const bool active = makeActive(target.pid, target.window, false);
     zg::axPerform(window, @"AXRaise");
+    if (!active) return;
     for (int waited = 0; waited < 250; waited += 5) {
         NSArray* stack = CFBridgingRelease(
             CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
@@ -132,10 +135,7 @@ void raiseQuietly(const zg::Address& target, id window, pid_t userPid, CGWindowI
         if (first != NSNotFound && [stack[first][(id)kCGWindowNumber] unsignedIntValue] == target.window) break;
         pause(5);
     }
-    setFront(&user, userWindow, kWithoutWindows);
-    // Without its windows the user's app is not told that it is active again.
-    pause(20);
-    tellFocus({userPid, userWindow, CGRectZero}, true);
+    zg::returnKeyboard(user);
 }
 
 /// The app's windows that are on screen, frontmost first.
@@ -162,6 +162,17 @@ NSRunningApplication* frontmostApp() {
 bool bringToFront(pid_t pid) {
     // Asking through Accessibility works from a background app, which NSRunningApplication no longer does.
     return axSet(CFBridgingRelease(AXUIElementCreateApplication(pid)), @"AXFrontmost", @YES);
+}
+
+void returnKeyboard(pid_t pid) {
+    const CGWindowID window = windowNumber(axValue(CFBridgingRelease(AXUIElementCreateApplication(pid)), @"AXFocusedWindow"));
+    if (!makeActive(pid, window, true)) {
+        bringToFront(pid);
+        return;
+    }
+    // Without its windows, an app is not told by itself that it is active again.
+    pause(20);
+    tellFocus({pid, window, CGRectZero}, true);
 }
 
 CGWindowID windowNumber(id element) {
@@ -262,7 +273,7 @@ void Target::present() {
                    std::min(c.bottom, place.bottom) - std::max(c.top, place.top) > 20;
         }))
         return;
-    raiseQuietly(current, window, user.processIdentifier, windowNumber(userWindow));
+    raiseQuietly(current, window, user.processIdentifier);
     engaged_ = {};
 }
 

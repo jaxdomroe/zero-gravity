@@ -180,7 +180,7 @@ void Executor::prepare() {
 void Executor::keepInFront(pid_t pid) {
     // A switch the user makes themselves comes with a click or a key press just before it.
     if (borrowedFrom_ || pid == target_.pid() || !target_.inFront() || activity_.secondsSinceLast() < 0.5) return;
-    bringToFront(pid);
+    returnKeyboard(pid);
 }
 
 NSDictionary* Executor::openApp(NSString* name) {

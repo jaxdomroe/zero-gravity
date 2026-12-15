@@ -12,7 +12,7 @@ MIN_MACOS := 14.0
 CXX       := clang++
 CXXFLAGS  := -std=c++20 -O3 -Wall -Wextra -Wno-unused-parameter -fobjc-arc \
              -mmacosx-version-min=$(MIN_MACOS) -Isrc -MMD -MP
-FRAMEWORKS := Accelerate AVFoundation Carbon Cocoa CoreML CoreGraphics QuartzCore ScreenCaptureKit
+FRAMEWORKS := Accelerate AVFoundation Carbon Cocoa CoreML CoreGraphics QuartzCore ScreenCaptureKit ServiceManagement
 LDFLAGS   := -mmacosx-version-min=$(MIN_MACOS) $(addprefix -framework ,$(FRAMEWORKS))
 
 APP_SRC   := $(wildcard src/*/*.cpp src/*/*.mm)
