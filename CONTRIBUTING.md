@@ -16,6 +16,8 @@ scripts/bundle.sh         # build/Zero Gravity.app
 
 `make -C native integration` drives a real Chrome window while a stand-in for the user types in another one. Your terminal needs the Accessibility and Screen Recording permissions for it. Do not touch the Mac while it runs.
 
+`make -C native wake` checks the wake phrase against the real speech model, with the Mac's own voices. It uses neither the microphone nor Claude. Run it after a change to `listener` or `wake_phrase`.
+
 To try a spoken sentence without speaking, make a recording and play it to the app:
 
 ```sh

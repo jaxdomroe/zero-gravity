@@ -2,12 +2,14 @@
 
 #import <ServiceManagement/ServiceManagement.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <optional>
 
 #include "app/agent_process.hpp"
 #include "app/listener.hpp"
 #include "app/permissions.hpp"
+#include "app/settings.hpp"
 #include "app/talk_key.hpp"
 #include "control/executor.hpp"
 #include "ui/hud.hpp"
@@ -49,6 +51,12 @@ namespace {
 /// Hands-free listening ends by itself when nobody has said anything for this long.
 constexpr double kNobodyTalking = 25;
 
+/// After the wake phrase it ends much sooner, because nobody is holding a key or thinking of switching it off.
+constexpr double kNobodyTalkingAfterWaking = 6;
+
+/// How often to see whether it can, and still does, listen for the wake phrase.
+constexpr double kWakeCheck = 2;
+
 /// How long the cursor stays after the work is done.
 constexpr double kLinger = 3;
 
@@ -80,6 +88,7 @@ struct AppController::Impl {
     zg::Hud hud;
     AgentProcess agent{[this](NSDictionary* message) { received(message); }};
     Listener listener{{
+        .woke = [this] { wokeUp(); },
         .heard = [this](std::string transcript, float level) { heard(transcript, level); },
         .instruction = [this](Clause clause) { instruction(clause); },
         .stopWord = [this] { stopEverything(); },
@@ -98,6 +107,11 @@ struct AppController::Impl {
     ZGAppDelegate* appDelegate = [ZGAppDelegate new];
     NSMutableArray<NSDictionary*>* waiting = [NSMutableArray array]; ///< Commands that came before there was an executor.
     bool speechReady = false, signedIn = false, accountKnown = false, working = false;
+    bool wakePhrase = settings::wakePhrase();
+    bool awake = false;  ///< Listening because of the wake phrase.
+    bool locked = false; ///< Somebody at the lock screen must not be able to use this Mac by talking to it.
+    CFTimeInterval workEnded = 0;
+    NSTimer* wakeCheck;
     NSString* plan = @"";
     uint64_t workNumber = 0;
 
@@ -112,7 +126,7 @@ struct AppController::Impl {
         activity.emplace();
         executor.emplace(*cursor, *activity);
         activity->onEscape = [this] {
-            if (working) stopEverything();
+            if (working || awake) stopEverything();
         };
         talkKey.emplace(TalkKey::Events{
             .begin = [this] { listen(); },
@@ -121,6 +135,56 @@ struct AppController::Impl {
         });
         for (NSDictionary* message in waiting) received(message);
         [waiting removeAllObjects];
+        updateWakePhrase();
+    }
+
+    /// Waits for the wake phrase if the user wants that and everything it takes is there.
+    /// @return nil, or why the microphone could not be opened.
+    NSString* updateWakePhrase() {
+        if (recordings) return nil;
+        if (wakePhrase && !wakeCheck) {
+            wakeCheck = [NSTimer scheduledTimerWithTimeInterval:kWakeCheck repeats:YES block:^(NSTimer*) {
+                updateWakePhrase();
+                listener.checkMicrophone();
+            }];
+            wakeCheck.tolerance = kWakeCheck / 2;
+        } else if (!wakePhrase) {
+            [wakeCheck invalidate];
+            wakeCheck = nil;
+        }
+        const bool able = speechReady && signedIn && executor && !locked && permissions::granted(permissions::Kind::Microphone);
+        if (awake && (locked || !wakePhrase)) listener.abandon();
+        return listener.waitForWakePhrase(wakePhrase && able);
+    }
+
+    void setWakePhrase(bool on) {
+        if (NSString* problem = settings::setWakePhrase(on)) {
+            hud.problem(problem, nil, nullptr);
+        } else {
+            wakePhrase = on;
+            if (on && !permissions::granted(permissions::Kind::Microphone)) permissions::request(permissions::Kind::Microphone);
+            if (NSString* unavailable = updateWakePhrase()) hud.problem(unavailable, nil, nullptr);
+        }
+        welcome->refresh();
+    }
+
+    void wokeUp() {
+        awake = true;
+        trace(@"woke up");
+        startedListening();
+    }
+
+    void watchLockScreen() {
+        auto watch = [this](NSNotificationCenter* center, NSString* name, bool away) {
+            [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) {
+                locked = away;
+                updateWakePhrase();
+            }];
+        };
+        watch(NSDistributedNotificationCenter.defaultCenter, @"com.apple.screenIsLocked", true);
+        watch(NSDistributedNotificationCenter.defaultCenter, @"com.apple.screenIsUnlocked", false);
+        watch(NSWorkspace.sharedWorkspace.notificationCenter, NSWorkspaceSessionDidResignActiveNotification, true);
+        watch(NSWorkspace.sharedWorkspace.notificationCenter, NSWorkspaceSessionDidBecomeActiveNotification, false);
     }
 
     void listen() {
@@ -145,6 +209,7 @@ struct AppController::Impl {
     }
 
     void listeningEnded() {
+        awake = false;
         if (talkKey) talkKey->reset();
         hud.listening(false);
         agent.send(@{@"type" : @"listening", @"on" : @NO});
@@ -155,7 +220,11 @@ struct AppController::Impl {
     void heard(const std::string& transcript, float level) {
         if (!listener.listening()) return;
         hud.heard(@(transcript.c_str()), level);
-        if (!recordings && !working && listener.silence() > kNobodyTalking) listener.stop();
+        if (recordings || working) return;
+        // Leave time to answer or go on after a long piece of work, too.
+        const bool over = awake ? std::min(listener.silence(), CACurrentMediaTime() - workEnded) > kNobodyTalkingAfterWaking
+                                : listener.silence() > kNobodyTalking;
+        if (over) listener.stop();
     }
 
     void instruction(const Clause& clause) {
@@ -166,6 +235,7 @@ struct AppController::Impl {
     void stopEverything() {
         if (executor) executor->stop();
         agent.send(@{@"type" : @"stop"});
+        if (awake) listener.abandon(); // Nobody is holding a key, so "stop" has to mean listening as well.
         hud.closeQuestion();
         if (working) hud.say(@"Stopped.");
         trace(@"stop");
@@ -196,6 +266,7 @@ struct AppController::Impl {
             signedIn = [message[@"signedIn"] boolValue];
             plan = message[@"plan"];
             if (!signedIn && !recordings) welcome->show();
+            updateWakePhrase();
             if (recordings) rehearseNext();
         } else if ([type isEqual:@"status"]) {
             status(message[@"state"], message[@"label"]);
@@ -216,6 +287,7 @@ struct AppController::Impl {
 
     void status(NSString* state, NSString* label) {
         const bool idle = [state isEqual:@"idle"];
+        if (working && idle) workEnded = CACurrentMediaTime();
         working = !idle;
         const uint64_t number = ++workNumber;
         hud.activity(idle ? Hud::Activity::None : [state isEqual:@"acting"] ? Hud::Activity::Acting : Hud::Activity::Thinking, label);
@@ -247,10 +319,13 @@ struct AppController::Impl {
         if (listener.listening()) [menu addItem:item(@"Stop Listening", ^{ listener.stop(); })];
         else [menu addItem:item(@"Start Listening", ^{ listen(); })];
         if (working) [menu addItem:item(@"Stop Working (Esc)", ^{ stopEverything(); })];
+        ZGMenuItem* wake = item(@"Listen for “Hey Zero Gravity”", ^{ setWakePhrase(!wakePhrase); });
+        wake.state = wakePhrase ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:wake];
         [menu addItem:NSMenuItem.separatorItem];
         if (signedIn) [menu addItem:item([NSString stringWithFormat:@"Signed in to Claude (%@)", plan.length ? plan.capitalizedString : @"plan"], nil)];
         else [menu addItem:item(@"Sign In to Claude…", ^{ agent.send(@{@"type" : @"sign_in"}); })];
-        [menu addItem:item(@"Permissions and Account…", ^{ welcome->show(); })];
+        [menu addItem:item(@"Settings…", ^{ welcome->show(); })];
         SMAppService* login = SMAppService.mainAppService;
         ZGMenuItem* atLogin = item(@"Open at Login", ^{
             NSError* error = nil;
@@ -279,14 +354,20 @@ struct AppController::Impl {
         auto permission = [](Kind kind, NSString* symbol, NSString* title, NSString* why) {
             return Welcome::Step{symbol, title, why, @"Allow…", [kind] { return permissions::granted(kind); }, [kind] { permissions::request(kind); }};
         };
-        welcome.emplace(std::vector<Welcome::Step>{
-            permission(Kind::Microphone, @"mic.fill", @"Microphone", @"To hear you, only while you talk to it. This Mac turns your voice into text, and only the text is sent to Claude."),
+        std::vector<Welcome::Step> steps{
+            permission(Kind::Microphone, @"mic.fill", @"Microphone", @"To hear you. This Mac turns your voice into text, and only the text of what you say to Zero Gravity is sent to Claude."),
             permission(Kind::Accessibility, @"cursorarrow.rays", @"Accessibility", @"To read, click and type in the app it is working in. Claude is sent what that app shows."),
             permission(Kind::ScreenRecording, @"rectangle.dashed.badge.record", @"Screen Recording",
                        @"To show Claude pictures and drawings that cannot be read as text. Zero Gravity does not keep them."),
             {@"person.crop.circle.fill", @"Claude", @"Sign in with your own Claude account. Zero Gravity uses the plan you already have.", @"Sign In…",
              [this] { return signedIn; }, [this] { agent.send(@{@"type" : @"sign_in"}); }},
-        });
+        };
+        std::vector<Welcome::Option> options{
+            {@"waveform", @"Listen for “Hey Zero Gravity”",
+             @"Start talking without pressing a key. The microphone stays on for that, but nothing you say before the phrase leaves this Mac.",
+             [this] { return wakePhrase; }, [this](bool on) { setWakePhrase(on); }},
+        };
+        welcome.emplace(std::move(steps), std::move(options));
     }
 
     void rehearseNext() {
@@ -331,8 +412,10 @@ void AppController::start() {
         impl->trace(@"speech ready");
         if (problem) impl->hud.problem(problem, nil, nullptr);
         if (permissions::granted(permissions::Kind::Microphone)) impl->listener.warmUp();
+        impl->updateWakePhrase();
         if (impl->recordings) impl->rehearseNext();
     });
+    impl->watchLockScreen();
     if (permissions::granted(permissions::Kind::Accessibility)) {
         impl->startControl();
     } else {

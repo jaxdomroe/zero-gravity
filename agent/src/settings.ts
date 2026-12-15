@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
+// The app keeps its own settings in the same file: `wakePhrase`, see native/src/app/settings.hpp.
 const Settings = z.object({
   /** Which Claude model decides what to do. */
   model: z.string().default("claude-sonnet-5-5"),

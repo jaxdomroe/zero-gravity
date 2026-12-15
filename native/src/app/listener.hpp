@@ -6,21 +6,27 @@
 #include <string>
 
 #include "core/clause_segmenter.hpp"
+#include "core/voice_gate.hpp"
 #include "speech/microphone.hpp"
 #include "speech/transcriber.hpp"
 
 namespace zg {
 
 /// Turns the microphone into instructions while the user is still speaking.
+///
+/// It can also wait for the wake phrase. Until that is said, nothing that was heard leaves this class: no text, no
+/// loudness, not even that somebody is talking.
 class Listener {
   public:
     /// All of these are called on the main thread.
     struct Events {
+        /// The wake phrase was said. From here on it is as if `start` had been called.
+        std::function<void()> woke;
         std::function<void(std::string transcript, float level)> heard;
         std::function<void(Clause clause)> instruction;
         std::function<void()> stopWord;
         std::function<void(NSString* problem)> failed;
-        /// Everything said has been handed over and the microphone is closed.
+        /// Everything said has been handed over. The microphone is closed, or waiting for the wake phrase again.
         std::function<void()> ended;
     };
 
@@ -32,16 +38,25 @@ class Listener {
     /// Sets the microphone up, without opening it, so that listening starts at once. Needs the permission.
     void warmUp() { microphone_.prepare(); }
 
+    /// Whether to keep the microphone open and wait for the wake phrase whenever it is not listening otherwise.
+    /// @return nil, or why the microphone could not be opened.
+    NSString* waitForWakePhrase(bool wait);
+    bool waitsForWakePhrase() const { return waits_; }
+
+    /// Keeps a microphone that stays open for hours working.
+    void checkMicrophone() { microphone_.check(); }
+
     void start();
 
-    /// Closes the microphone and hands over what is left.
+    /// Stops listening and hands over what is left.
     void stop();
 
-    /// Closes the microphone and forgets what was said.
+    /// Stops listening and forgets what was said.
     void abandon();
 
     /// Plays a sound file as if it were spoken into the microphone, in real time. For tests.
-    void play(NSString* path);
+    /// @param asleep start out waiting for the wake phrase.
+    void play(NSString* path, bool asleep = false);
 
     bool listening() const { return listening_; }
 
@@ -50,16 +65,30 @@ class Listener {
 
   private:
     void feed(std::vector<float> samples);
+    bool hearWakePhrase(std::vector<float> samples);
+    void follow();
+    std::string instructions() const;
+    void startOver(bool asleep);
     void deliver(std::vector<Clause> clauses);
     void finish();
+    void closeMicrophone();
 
     Events events_;
     Microphone microphone_;
     Transcriber transcriber_;
     ClauseSegmenter segmenter_;
     dispatch_queue_t queue_;
+
+    // Main thread only.
     bool listening_ = false;
+    bool waits_ = false;
+    int finishing_ = 0; ///< How often it has stopped listening with the last words still on their way.
     double silence_ = 0;
+
+    // Speech queue only.
+    bool asleep_ = false;
+    VoiceGate gate_{Transcriber::kSampleRate};
+    size_t wokenAt_ = 0; ///< Where the wake phrase ends in the transcript. What comes before it is nobody's business.
 };
 
 } // namespace zg
