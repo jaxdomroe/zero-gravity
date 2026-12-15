@@ -6,6 +6,8 @@
 #include <mutex>
 #include <thread>
 
+#include "control/desktop.hpp"
+
 namespace zg {
 namespace {
 
@@ -125,6 +127,20 @@ std::string lower(std::string text) {
     return text;
 }
 
+/// Chrome, its relatives, and apps made with Electron.
+bool isChromium(pid_t pid) {
+    static std::mutex mutex;
+    static std::map<pid_t, bool> known;
+    std::lock_guard lock(mutex);
+    if (const auto it = known.find(pid); it != known.end()) return it->second;
+    NSString* bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleURL.path;
+    NSString* frameworks = [bundle stringByAppendingPathComponent:@"Contents/Frameworks"];
+    bool found = false;
+    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:frameworks error:nil])
+        found |= [name hasPrefix:@"Electron Framework"] || [name hasSuffix:@" Framework.framework"];
+    return known[pid] = found;
+}
+
 } // namespace
 
 std::string toString(id value) {
@@ -134,14 +150,6 @@ std::string toString(id value) {
     if (![value isKindOfClass:NSString.class]) return {};
     const char* text = [value UTF8String];
     return text ? text : "";
-}
-
-NSRunningApplication* frontmostApp() {
-    // App switches are only noticed on the main thread, so asking there gives the current answer.
-    if (NSThread.isMainThread) return NSWorkspace.sharedWorkspace.frontmostApplication;
-    __block NSRunningApplication* front;
-    dispatch_sync(dispatch_get_main_queue(), ^{ front = NSWorkspace.sharedWorkspace.frontmostApplication; });
-    return front;
 }
 
 id axValue(id element, NSString* attribute) {
@@ -171,6 +179,7 @@ std::string Screen::describe() const {
     std::string out = "App: " + app;
     if (!window.empty()) out += "\nWindow: " + shorten(window, 120);
     if (!url.empty()) out += "\nURL: " + shorten(url, 200);
+    if (partial) out += "\n(This app is slow to respond, so part of the window may be missing here.)";
     if (loading) out += "\n(The page is still loading.)";
     auto line = [&](const Element& e) {
         out += "\n[" + std::to_string(e.id) + "] " + e.role;
@@ -191,8 +200,8 @@ std::string Screen::describe() const {
     return out;
 }
 
-Accessibility::Accessibility()
-    : ids_([NSMapTable strongToStrongObjectsMapTable]), elements_([NSMutableDictionary dictionary]) {
+Accessibility::Accessibility(Target& target)
+    : target_(target), ids_([NSMapTable strongToStrongObjectsMapTable]), elements_([NSMutableDictionary dictionary]) {
     id everything = CFBridgingRelease(AXUIElementCreateSystemWide());
     AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)everything, 1.0); // Never hang on a frozen app.
 }
@@ -211,16 +220,15 @@ bool Accessibility::enable(pid_t pid) {
         std::lock_guard lock(mutex);
         [enabled addObject:@(pid)];
     }
-    NSString* bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleURL.path;
-    NSString* frameworks = [bundle stringByAppendingPathComponent:@"Contents/Frameworks"];
-    bool chromium = false;
-    for (NSString* name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:frameworks error:nil])
-        chromium |= [name hasPrefix:@"Electron Framework"] || [name hasSuffix:@" Framework.framework"];
-    if (chromium) {
+    if (isChromium(pid)) {
         axSet(app, @"AXManualAccessibility", @YES);
         axSet(app, @"AXEnhancedUserInterface", @YES);
     }
     return true;
+}
+
+bool Accessibility::pausesWhenCovered(pid_t pid) {
+    return isChromium(pid) || isBrowser([NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier);
 }
 
 void Accessibility::enableEverywhere() {
@@ -257,16 +265,9 @@ int Accessibility::identify(id element) {
 
 id Accessibility::element(int id) const { return elements_[@(id)]; }
 
-id Accessibility::root(pid_t* pid) const {
-    NSRunningApplication* front = frontmostApp();
-    if (pid) *pid = front.processIdentifier;
-    if (!front) return nil;
-    enable(front.processIdentifier);
-    id app = CFBridgingRelease(AXUIElementCreateApplication(front.processIdentifier));
-    if (id window = axValue(app, @"AXFocusedWindow")) return window;
-    if (id window = axValue(app, @"AXMainWindow")) return window;
-    NSArray* windows = axValue(app, @"AXWindows");
-    return windows.firstObject;
+id Accessibility::root() {
+    enable(target_.pid());
+    return target_.window();
 }
 
 id Accessibility::webArea(id root) const {
@@ -337,16 +338,16 @@ Element Accessibility::describe(int id) {
 Screen Accessibility::read() {
     Screen screen;
     @autoreleasepool {
-        pid_t pid = 0;
-        ::id window = root(&pid);
-        NSRunningApplication* front = frontmostApp();
-        screen.app = toString(front.localizedName);
-        screen.bundle = toString(front.bundleIdentifier);
+        ::id window = root();
+        NSRunningApplication* running = target_.app();
+        screen.app = toString(running.localizedName);
+        screen.bundle = toString(running.bundleIdentifier);
         screen.window = toString(axValue(window, @"AXTitle"));
 
         const auto deadline = Clock::now() + kReadBudget;
         std::function<void(::id, CGRect, bool, int)> visit = [&](::id element, CGRect clip, bool inPage, int hiddenDepth) {
-            if (Clock::now() > deadline || screen.elements.size() > 500) return;
+            if (Clock::now() > deadline) screen.partial = true;
+            if (screen.partial || screen.elements.size() > 500) return;
             NSDictionary* node = fetch(element);
             if (!node) return;
             const std::string role = string(node, @"AXRole");
@@ -396,7 +397,7 @@ Screen Accessibility::read() {
             for (::id child in children) visit(child, inner, inPage, 0);
         };
 
-        ::id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+        ::id app = target_.application();
         // Open menus and pop-ups sit next to the window rather than inside it, and come first: they are on top.
         for (::id extra in axValue(app, @"AXChildren")) {
             const std::string role = toString(axValue(extra, @"AXRole"));
@@ -432,7 +433,7 @@ std::vector<Element> Accessibility::find(const std::string& query) {
             if (word.length) words.push_back(word.UTF8String);
         if (words.empty()) return matches;
 
-        ::id window = root(nullptr);
+        ::id window = root();
         const CGRect clip = axFrame(window);
         const auto deadline = Clock::now() + kFindBudget;
         std::vector<std::pair<int, Element>> scored;
@@ -461,7 +462,7 @@ std::vector<Element> Accessibility::find(const std::string& query) {
 
 std::string Accessibility::text(int id) {
     @autoreleasepool {
-        ::id window = root(nullptr);
+        ::id window = root();
         ::id page = webArea(window);
         ::id target = id ? element(id) : (page ?: window);
         if (!target) return {};
@@ -505,21 +506,9 @@ std::string Accessibility::text(int id) {
     }
 }
 
-bool Accessibility::select(int id) {
-    @autoreleasepool {
-        ::id target = element(id);
-        ::id page = webArea(root(nullptr));
-        if (!target || !page) return false;
-        CFTypeRef range = nullptr;
-        AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)page, CFSTR("AXTextMarkerRangeForUIElement"),
-                                                   (__bridge CFTypeRef)target, &range);
-        return range && axSet(page, @"AXSelectedTextMarkerRange", CFBridgingRelease(range));
-    }
-}
-
 bool Accessibility::loading() {
     @autoreleasepool {
-        ::id loaded = axValue(webArea(root(nullptr)), @"AXLoaded");
+        ::id loaded = axValue(webArea(root()), @"AXLoaded");
         return loaded && ![loaded boolValue];
     }
 }

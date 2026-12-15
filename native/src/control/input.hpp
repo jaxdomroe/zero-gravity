@@ -6,6 +6,8 @@
 #include <memory>
 #include <string>
 
+#include "control/target.hpp"
+
 namespace zg {
 
 using Cancelled = std::function<bool()>;
@@ -17,19 +19,24 @@ namespace input {
 
 enum class Button { Left, Right };
 
-/// Clicks with the system pointer and then puts it back where the user left it.
-void click(CGPoint point, Button button, int count);
+/// How events travel. `Direct` ones go straight to a window, even one behind others, and leave the user's pointer
+/// alone. A few apps ignore those; `Pointer` borrows the real pointer for a moment and then puts it back.
+enum class Route { Direct, Pointer };
 
-void drag(CGPoint from, CGPoint to, const std::function<void(CGPoint)>& onMove, const Cancelled& cancelled);
+void click(const Address& to, CGPoint point, Button button, int count, Route route = Route::Direct);
+
+void drag(const Address& to, CGPoint from, CGPoint end, const std::function<void(CGPoint)>& onMove,
+          const Cancelled& cancelled, Route route = Route::Direct);
 
 /// Scrolls smoothly by a number of pixels. Positive `dy` moves down the page, positive `dx` to the right.
-void scroll(CGPoint at, double dx, double dy, double seconds, const Cancelled& cancelled);
+void scroll(const Address& to, CGPoint at, double dx, double dy, double seconds, const Cancelled& cancelled);
 
 /// Presses a shortcut such as "cmd+shift+t", "enter" or "down".
+/// @param to  the app to press it in, or an empty address for shortcuts that belong to macOS itself.
 /// @return an empty string, or what is wrong with the shortcut.
-std::string press(const std::string& shortcut);
+std::string press(const Address& to, const std::string& shortcut);
 
-void typeCharacter(NSString* character);
+void typeCharacter(const Address& to, NSString* character);
 
 } // namespace input
 
@@ -42,7 +49,7 @@ class Typist {
     /// What a line break should do where the text is going.
     enum class LineBreak { Return, ShiftReturn, Space };
 
-    void begin(LineBreak lineBreak);
+    void begin(const Address& to, LineBreak lineBreak);
     void add(NSString* text);
 
     /// Waits until everything has been typed, or was cancelled.

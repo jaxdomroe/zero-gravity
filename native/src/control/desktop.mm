@@ -68,6 +68,14 @@ bool waitUntil(int milliseconds, bool (^ready)(void)) {
     return ready();
 }
 
+/// Waits for an app to come to the front, insisting if it does not do so by itself.
+void settleInFront(pid_t pid) {
+    auto there = ^bool { return frontmostApp().processIdentifier == pid; };
+    if (waitUntil(700, there)) return;
+    bringToFront(pid);
+    waitUntil(2000, there);
+}
+
 std::string openAndWait(void (^start)(void (^done)(NSRunningApplication*, NSError*)), NSRunningApplication* __strong* opened) {
     __block NSRunningApplication* app;
     __block NSError* problem;
@@ -115,85 +123,89 @@ bool isBrowser(NSString* bundle) {
     return bundle && [browsers containsObject:bundle];
 }
 
-std::string openApp(NSString* name) {
+std::string openApp(NSString* name, pid_t& pid) {
     NSURL* url = findApp(name);
     if (!url) return "No installed app is called \"" + toString(name) + "\".";
     NSRunningApplication* app;
     const std::string problem = openAndWait(
         ^(void (^done)(NSRunningApplication*, NSError*)) {
-            [NSWorkspace.sharedWorkspace openApplicationAtURL:url
-                                                configuration:[NSWorkspaceOpenConfiguration configuration]
-                                            completionHandler:done];
+            NSWorkspaceOpenConfiguration* configuration = [NSWorkspaceOpenConfiguration configuration];
+            configuration.activates = NO;
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:done];
         },
         &app);
     if (!problem.empty()) return problem;
-    const pid_t pid = app.processIdentifier;
-    if (!waitUntil(6000, ^bool { return frontmostApp().processIdentifier == pid; })) return "The app opened but did not come to the front.";
-    Accessibility::enable(pid);
+    pid = app.processIdentifier;
     id element = CFBridgingRelease(AXUIElementCreateApplication(pid));
-    waitUntil(4000, ^bool { return axValue(element, @"AXFocusedWindow") != nil || [axValue(element, @"AXWindows") count] > 0; });
+    const bool hasWindow = waitUntil(5000, ^bool { return [axValue(element, @"AXWindows") count] > 0; });
+    // Windows on another desktop stay out of reach until the app comes forward.
+    if (!hasWindow) settleInFront(pid);
+    Accessibility::enable(pid);
     return {};
 }
 
-std::string openURL(NSString* address) {
+std::string openURL(NSString* address, NSRunningApplication* preferred, pid_t& pid) {
     address = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (![address containsString:@"://"]) address = [@"https://" stringByAppendingString:address];
     NSURL* url = [NSURL URLWithString:address];
     if (!url.host.length || !([url.scheme isEqualToString:@"https"] || [url.scheme isEqualToString:@"http"]))
         return "That is not a web address: " + toString(address);
 
-    NSRunningApplication* front = frontmostApp();
-    NSURL* browser = isBrowser(front.bundleIdentifier)
-                         ? front.bundleURL
+    NSURL* browser = isBrowser(preferred.bundleIdentifier)
+                         ? preferred.bundleURL
                          : [NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL URLWithString:@"https://example.com"]];
     if (!browser) return "No web browser was found.";
     NSRunningApplication* app;
     const std::string problem = openAndWait(
         ^(void (^done)(NSRunningApplication*, NSError*)) {
-            [NSWorkspace.sharedWorkspace openURLs:@[ url ]
-                             withApplicationAtURL:browser
-                                    configuration:[NSWorkspaceOpenConfiguration configuration]
-                                completionHandler:done];
+            NSWorkspaceOpenConfiguration* configuration = [NSWorkspaceOpenConfiguration configuration];
+            configuration.activates = NO;
+            [NSWorkspace.sharedWorkspace openURLs:@[ url ] withApplicationAtURL:browser configuration:configuration completionHandler:done];
         },
         &app);
     if (!problem.empty()) return problem;
-    const pid_t pid = app.processIdentifier;
-    waitUntil(6000, ^bool { return frontmostApp().processIdentifier == pid; });
+    pid = app.processIdentifier;
     Accessibility::enable(pid);
     return {};
 }
 
-std::string takeScreenshot(Screenshot& result) {
+std::string takeScreenshot(const Address& window, bool wholeDisplay, Screenshot& result) {
     if (!CGPreflightScreenCaptureAccess()) return "Screen Recording permission has not been granted to Zero Gravity.";
-    id app = CFBridgingRelease(AXUIElementCreateApplication(frontmostApp().processIdentifier));
-    const CGRect window = axFrame(axValue(app, @"AXFocusedWindow"));
     CGDirectDisplayID display = CGMainDisplayID();
     uint32_t count = 0;
-    CGGetDisplaysWithPoint(CGPointMake(CGRectGetMidX(window), CGRectGetMidY(window)), 1, &display, &count);
+    CGGetDisplaysWithPoint(CGPointMake(CGRectGetMidX(window.frame), CGRectGetMidY(window.frame)), 1, &display, &count);
     if (!count) display = CGMainDisplayID();
-    const CGRect bounds = CGDisplayBounds(display);
-    const double scale = std::max(bounds.size.width / kScreenshotWidth, 1.0);
 
     __block CGImageRef image = nullptr;
+    __block CGRect area = CGDisplayBounds(display);
     __block NSError* problem;
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
     [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent* content, NSError* error) {
-        SCDisplay* target = nil;
-        for (SCDisplay* candidate in content.displays)
-            if (candidate.displayID == display) target = candidate;
-        if (!target) {
+        SCContentFilter* filter = nil;
+        if (!wholeDisplay && window)
+            for (SCWindow* candidate in content.windows)
+                if (candidate.windowID == window.window) {
+                    filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:candidate];
+                    area = candidate.frame;
+                }
+        for (SCDisplay* candidate in content.displays) {
+            if (filter || candidate.displayID != display) continue;
+            NSMutableArray* own = [NSMutableArray array];
+            for (SCRunningApplication* app in content.applications)
+                if (app.processID == getpid()) [own addObject:app];
+            filter = [[SCContentFilter alloc] initWithDisplay:candidate excludingApplications:own exceptingWindows:@[]];
+        }
+        if (!filter) {
             problem = error;
             dispatch_semaphore_signal(finished);
             return;
         }
-        NSMutableArray* own = [NSMutableArray array];
-        for (SCRunningApplication* candidate in content.applications)
-            if (candidate.processID == getpid()) [own addObject:candidate];
-        SCContentFilter* filter = [[SCContentFilter alloc] initWithDisplay:target excludingApplications:own exceptingWindows:@[]];
+        const double scale = std::max(area.size.width / kScreenshotWidth, 1.0);
         SCStreamConfiguration* configuration = [SCStreamConfiguration new];
-        configuration.width = static_cast<size_t>(bounds.size.width / scale);
-        configuration.height = static_cast<size_t>(bounds.size.height / scale);
+        configuration.width = static_cast<size_t>(area.size.width / scale);
+        configuration.height = static_cast<size_t>(area.size.height / scale);
         configuration.showsCursor = NO;
+        configuration.ignoreShadowsSingleWindow = YES;
         [SCScreenshotManager captureImageWithFilter:filter
                                       configuration:configuration
                                   completionHandler:^(CGImageRef captured, NSError* captureError) {
@@ -209,12 +221,13 @@ std::string takeScreenshot(Screenshot& result) {
     result.height = static_cast<int>(CGImageGetHeight(image));
     CGImageRelease(image);
     result.jpeg = [bitmap representationUsingType:NSBitmapImageFileTypeJPEG properties:@{NSImageCompressionFactor : @0.72}];
-    result.origin = bounds.origin;
-    result.scale = bounds.size.width / result.width;
+    result.wholeDisplay = wholeDisplay;
+    result.origin = area.origin;
+    result.scale = area.size.width / result.width;
     return {};
 }
 
-std::string chooseMenu(NSString* path, const std::function<void(CGPoint)>& onMenu) {
+std::string chooseMenu(id application, NSString* path, const std::function<void(CGPoint)>& onMenu) {
     NSMutableArray<NSString*>* steps = [NSMutableArray array];
     for (NSString* part in [path componentsSeparatedByString:@">"]) {
         NSString* title = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
@@ -222,8 +235,7 @@ std::string chooseMenu(NSString* path, const std::function<void(CGPoint)>& onMen
     }
     if (steps.count < 2) return "Give the full path, for example \"File > Save\".";
 
-    id app = CFBridgingRelease(AXUIElementCreateApplication(frontmostApp().processIdentifier));
-    id level = axValue(app, @"AXMenuBar");
+    id level = axValue(application, @"AXMenuBar");
     for (NSUInteger depth = 0; depth < steps.count; ++depth) {
         NSString* wanted = squash(steps[depth]);
         id exact = nil, close = nil;
