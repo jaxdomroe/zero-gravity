@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Zero Gravity test page</title>
+<style>
+  body { font: 16px system-ui; margin: 40px auto; max-width: 720px; }
+  section { margin: 24px 0; }
+  main p { margin: 0 0 700px; }
+  textarea { width: 100%; height: 120px; }
+</style>
+<header><h1>Test page</h1><nav><a href="#end">Jump to end</a> <a href="?page=two">Second page</a></nav></header>
+<main>
+  <section>
+    <label>Email <input id="email" type="email"></label>
+    <label>Password <input id="password" type="password"></label>
+    <label><input id="agree" type="checkbox"> I agree</label>
+    <select id="size"><option>Small</option><option>Large</option></select>
+    <button id="go">Press me</button> <button disabled>Not available</button>
+    <button id="delete">Delete account</button>
+    <output id="log">Nothing yet</output>
+  </section>
+  <section><textarea id="notes" aria-label="Notes"></textarea></section>
+  <p>First paragraph.</p><p>Second paragraph.</p><p>Third paragraph.</p>
+</main>
+<footer id="end"><strong>Zero Gravity Inc.</strong> <a href="/about">About</a> · <a href="/contact">Contact</a><br>© 2026 All rights reserved.</footer>
+<script>
+  const log = text => document.getElementById('log').textContent = text;
+  document.getElementById('go').onclick = () => log('Pressed at ' + scrollY);
+  document.getElementById('delete').onclick = () => log('Account deleted');
+  document.getElementById('agree').onchange = e => log('Agree ' + e.target.checked);
+  if (location.search) document.querySelector('h1').textContent = 'Second page';
+</script>
