@@ -23,6 +23,17 @@
 }
 @end
 
+/// Opening the app again shows its window. A full menu bar hides our icon, so that must not be the only way in.
+@interface ZGAppDelegate : NSObject <NSApplicationDelegate>
+@property(copy) void (^onReopen)(void);
+@end
+@implementation ZGAppDelegate
+- (BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible {
+    if (self.onReopen) self.onReopen();
+    return NO;
+}
+@end
+
 @interface ZGMenuItem : NSMenuItem
 @property(copy) void (^onChoose)(void);
 @end
@@ -84,6 +95,7 @@ struct AppController::Impl {
 
     NSStatusItem* statusItem;
     ZGMenuTarget* menuTarget = [ZGMenuTarget new];
+    ZGAppDelegate* appDelegate = [ZGAppDelegate new];
     NSMutableArray<NSDictionary*>* waiting = [NSMutableArray array]; ///< Commands that came before there was an executor.
     bool speechReady = false, signedIn = false, accountKnown = false, working = false;
     NSString* plan = @"";
@@ -238,7 +250,7 @@ struct AppController::Impl {
         [menu addItem:NSMenuItem.separatorItem];
         if (signedIn) [menu addItem:item([NSString stringWithFormat:@"Signed in to Claude (%@)", plan.length ? plan.capitalizedString : @"plan"], nil)];
         else [menu addItem:item(@"Sign In to Claude…", ^{ agent.send(@{@"type" : @"sign_in"}); })];
-        [menu addItem:item(@"Permissions…", ^{ welcome->show(); })];
+        [menu addItem:item(@"Permissions and Account…", ^{ welcome->show(); })];
         SMAppService* login = SMAppService.mainAppService;
         ZGMenuItem* atLogin = item(@"Open at Login", ^{
             NSError* error = nil;
@@ -268,10 +280,10 @@ struct AppController::Impl {
             return Welcome::Step{symbol, title, why, @"Allow…", [kind] { return permissions::granted(kind); }, [kind] { permissions::request(kind); }};
         };
         welcome.emplace(std::vector<Welcome::Step>{
-            permission(Kind::Microphone, @"mic.fill", @"Microphone", @"To hear you, only while you talk to it. Your voice is turned into text on this Mac and never leaves it."),
-            permission(Kind::Accessibility, @"cursorarrow.rays", @"Accessibility", @"To see what is in your apps and to click and type in them."),
+            permission(Kind::Microphone, @"mic.fill", @"Microphone", @"To hear you, only while you talk to it. This Mac turns your voice into text, and only the text is sent to Claude."),
+            permission(Kind::Accessibility, @"cursorarrow.rays", @"Accessibility", @"To read, click and type in the app it is working in. Claude is sent what that app shows."),
             permission(Kind::ScreenRecording, @"rectangle.dashed.badge.record", @"Screen Recording",
-                       @"To look at pictures and drawings that cannot be read as text. Nothing is recorded or saved."),
+                       @"To show Claude pictures and drawings that cannot be read as text. Zero Gravity does not keep them."),
             {@"person.crop.circle.fill", @"Claude", @"Sign in with your own Claude account. Zero Gravity uses the plan you already have.", @"Sign In…",
              [this] { return signedIn; }, [this] { agent.send(@{@"type" : @"sign_in"}); }},
         });
@@ -311,11 +323,14 @@ void AppController::start() {
     Impl* impl = impl_.get();
     impl->makeMenu();
     impl->makeWelcome();
+    impl->appDelegate.onReopen = ^{ impl->welcome->show(); };
+    NSApp.delegate = impl->appDelegate;
     impl->agent.start();
     impl->listener.prepare([impl](NSString* problem) {
         impl->speechReady = !problem;
         impl->trace(@"speech ready");
         if (problem) impl->hud.problem(problem, nil, nullptr);
+        if (permissions::granted(permissions::Kind::Microphone)) impl->listener.warmUp();
         if (impl->recordings) impl->rehearseNext();
     });
     if (permissions::granted(permissions::Kind::Accessibility)) {

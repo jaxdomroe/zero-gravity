@@ -75,6 +75,10 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
     auto check = [&](const std::string& problem) { return problem.empty() ? screenAfter() : failure(problem); };
 
     if ([method isEqualToString:@"screen"]) return screenAfter();
+    if ([method isEqualToString:@"show"]) {
+        if (!presented_) present();
+        return @{@"ok" : @YES};
+    }
     if ([method isEqualToString:@"open_app"]) return openApp(p[@"name"]);
     if ([method isEqualToString:@"open_url"]) return openURL(p[@"url"]);
     if ([method isEqualToString:@"click"]) return click(p);

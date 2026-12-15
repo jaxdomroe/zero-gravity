@@ -100,15 +100,27 @@ Welcome::Welcome(std::vector<Step> steps) : impl_(std::make_unique<Impl>()) {
 
         NSStackView* line = [NSStackView stackViewWithViews:@[ icon, words ]];
         line.spacing = 12;
+        line.distribution = NSStackViewDistributionGravityAreas;
         NSStackView* ending = [NSStackView stackViewWithViews:@[ row.button, row.tick ]];
+        [ending setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
         [line addView:ending inGravity:NSStackViewGravityTrailing];
         [line.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
         [page addArrangedSubview:line];
         impl->rows.push_back(std::move(row));
     }
     impl->footer = text(@"", [NSFont systemFontOfSize:13], NSColor.secondaryLabelColor);
-    [impl->footer.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
-    [page addArrangedSubview:impl->footer];
+    [impl->footer.widthAnchor constraintEqualToConstant:380].active = YES;
+    ZGActionButton* quit = [ZGActionButton new];
+    quit.title = @"Quit";
+    quit.bezelStyle = NSBezelStylePush;
+    quit.target = quit;
+    quit.action = @selector(pressed);
+    quit.onPress = ^{ [NSApp terminate:nil]; };
+    NSStackView* last = [NSStackView stackViewWithViews:@[ impl->footer ]];
+    last.distribution = NSStackViewDistributionGravityAreas;
+    [last addView:quit inGravity:NSStackViewGravityTrailing];
+    [last.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
+    [page addArrangedSubview:last];
 
     impl->window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, 400)
                                                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskFullSizeContentView

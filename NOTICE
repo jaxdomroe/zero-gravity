@@ -1,0 +1,27 @@
+Zero Gravity is an independent project. It is not made, endorsed or supported by Anthropic. "Claude" is a
+trademark of Anthropic PBC.
+
+It uses the following third-party work.
+
+Parakeet Unified EN 0.6B, speech recognition model
+  Copyright NVIDIA Corporation. Licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+  Converted to Core ML by FluidInference:
+  https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml
+  Downloaded by setup.sh and used unmodified.
+
+FluidAudio
+  Copyright FluidInference. Licensed under the Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+  https://github.com/FluidInference/FluidAudio
+  native/src/speech follows its streaming decoder for the model above. It was rewritten in C++.
+
+Claude Agent SDK, including the Claude Code program
+  Copyright Anthropic PBC. All rights reserved. Use is subject to Anthropic's terms:
+  https://code.claude.com/docs/en/legal-and-compliance
+  Downloaded by setup.sh and used unmodified.
+
+Node.js
+  Copyright Node.js contributors. Licensed under the MIT License and others:
+  https://github.com/nodejs/node/blob/main/LICENSE
+
+Zod
+  Copyright Colin McDonnell. Licensed under the MIT License, https://github.com/colinhacks/zod/blob/main/LICENSE

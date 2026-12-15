@@ -47,7 +47,11 @@ export class Conductor {
     this.#send = send;
     this.#desktop = new Desktop(send);
     this.#confirmations = new Confirmations(send);
-    this.#typing = new LiveTyping(this.#desktop, () => !isTerminal(this.#desktop.last.bundle ?? ""));
+    this.#typing = new LiveTyping(
+      this.#desktop,
+      () => !isTerminal(this.#desktop.last.bundle ?? ""),
+      () => this.#send({ type: "status", state: "acting", label: "Typing" }),
+    );
     this.#tools = new Toolbox({
       desktop: this.#desktop,
       confirmations: this.#confirmations,

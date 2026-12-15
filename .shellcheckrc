@@ -1,0 +1,2 @@
+# Curly quotes in messages are intentional, and doctor.sh passes commands as text to run later.
+disable=SC1091,SC1111,SC2016

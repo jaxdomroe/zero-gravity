@@ -29,6 +29,9 @@ class Listener {
     /// Loads the speech model in the background.
     void prepare(std::function<void(NSString* problem)> done);
 
+    /// Sets the microphone up, without opening it, so that listening starts at once. Needs the permission.
+    void warmUp() { microphone_.prepare(); }
+
     void start();
 
     /// Closes the microphone and hands over what is left.
