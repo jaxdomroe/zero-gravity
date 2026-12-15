@@ -1,0 +1,20 @@
+# Build output
+/build/
+/dist/
+node_modules/
+
+# Tools downloaded by setup.sh (pinned Node.js)
+/.tools/
+
+# Local configuration and secrets
+.env
+.env.*
+
+# OS / editor noise
+.DS_Store
+.vscode/
+.idea/
+*.log
+
+# Python
+__pycache__/
