@@ -396,7 +396,7 @@ NSDictionary* Executor::scroll(NSDictionary* p) {
     const double page = std::max(window.size.height * 0.75, 300.0);
     double distance = page, seconds = 0.35;
     if ([amount isEqual:@"little"]) distance = page * 0.35, seconds = 0.2;
-    if ([amount isEqual:@"end"]) distance = 120000, seconds = 0.8;
+    if ([amount isEqual:@"end"]) distance = 120000, seconds = 0.5;
     const double sign = [direction isEqual:@"up"] || [direction isEqual:@"left"] ? -1 : 1;
     const bool sideways = [direction isEqual:@"left"] || [direction isEqual:@"right"];
     const Address to = target_.address(accessibility_.element([p[@"id"] intValue]), point);
@@ -404,8 +404,8 @@ NSDictionary* Executor::scroll(NSDictionary* p) {
     input::scroll(to, point, sideways ? sign * distance : 0, sideways ? 0 : sign * distance, seconds, cancelled_);
     // Pages report their new position a little later than they show it.
     std::string last = before;
-    for (int tries = 0; tries < 10 && !cancelled_(); ++tries) {
-        pause(40);
+    for (int tries = 0; tries < 8 && !cancelled_(); ++tries) {
+        pause(30);
         const std::string now = accessibility_.read().describe();
         if (now != before && now == last) break;
         last = now;

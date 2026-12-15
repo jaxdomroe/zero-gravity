@@ -2,6 +2,7 @@
 
 #include <dlfcn.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <thread>
@@ -94,6 +95,21 @@ size_t displayAt(const std::vector<Display>& all, CGPoint point) {
 }
 
 CGPoint centre(CGRect r) { return CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); }
+
+/// Collects the windows in front of one, leaving out see-through ones and our own overlays.
+/// @return false if the window is not on screen.
+bool windowsAbove(CGWindowID number, std::vector<Rect>& covers) {
+    NSArray* stack = CFBridgingRelease(
+        CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    for (NSDictionary* window in stack) { // Frontmost first.
+        if ([window[(id)kCGWindowNumber] unsignedIntValue] == number) return true;
+        // The Dock and the menu bar span the display but are see-through.
+        if ([window[(id)kCGWindowLayer] intValue] >= CGWindowLevelForKey(kCGDockWindowLevelKey)) continue;
+        if ([window[(id)kCGWindowAlpha] doubleValue] < 0.99 || [window[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
+        covers.push_back(toRect(boundsOf(window)));
+    }
+    return false;
+}
 
 /// Puts a window of one app in front while the keyboard stays with another.
 void raiseQuietly(const zg::Address& target, id window, pid_t userPid, CGWindowID userWindow) {
@@ -239,6 +255,13 @@ void Target::present() {
         }
         pause(200); // Pages take a moment to lay themselves out again.
     }
+    // Only raise it if something is in the way: raising interrupts the user's app for an instant.
+    std::vector<Rect> covers;
+    if (windowsAbove(current.window, covers) && std::none_of(covers.begin(), covers.end(), [&](const Rect& c) {
+            return std::min(c.right, place.right) - std::max(c.left, place.left) > 20 &&
+                   std::min(c.bottom, place.bottom) - std::max(c.top, place.top) > 20;
+        }))
+        return;
     raiseQuietly(current, window, user.processIdentifier, windowNumber(userWindow));
     engaged_ = {};
 }
@@ -267,19 +290,7 @@ bool Target::uncover(const Address& current) {
     const Rect area{display.whole.left, display.usable.top, display.whole.right, display.whole.bottom};
 
     std::vector<Rect> covers;
-    bool onScreen = false;
-    NSArray* stack = CFBridgingRelease(
-        CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
-    for (NSDictionary* window in stack) { // Frontmost first.
-        if ([window[(id)kCGWindowNumber] unsignedIntValue] == current.window) {
-            onScreen = true;
-            break;
-        }
-        // The Dock and the menu bar span the display but are see-through.
-        if ([window[(id)kCGWindowLayer] intValue] >= CGWindowLevelForKey(kCGDockWindowLevelKey)) continue;
-        if ([window[(id)kCGWindowAlpha] doubleValue] < 0.99 || [window[(id)kCGWindowOwnerPID] intValue] == getpid()) continue;
-        covers.push_back(toRect(boundsOf(window)));
-    }
+    const bool onScreen = windowsAbove(current.window, covers);
     if (!onScreen) return false;
     const CGRect f = current.frame;
     const Rect frame = toRect(f);
