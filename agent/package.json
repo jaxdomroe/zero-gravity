@@ -1,6 +1,6 @@
 {
   "name": "zero-gravity-agent",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Turns live speech into actions on this Mac with Claude.",
   "type": "module",
