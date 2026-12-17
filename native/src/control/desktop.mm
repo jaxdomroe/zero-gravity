@@ -169,12 +169,16 @@ std::string openURL(NSString* address, NSRunningApplication* preferred, pid_t& p
     return {};
 }
 
-std::string takeScreenshot(const Address& window, bool wholeDisplay, Screenshot& result) {
+std::string takeScreenshot(const Address& window, bool wholeDisplay, Screenshot& result, uint32_t chosen) {
     if (!CGPreflightScreenCaptureAccess()) return "Screen Recording permission has not been granted to Zero Gravity.";
     CGDirectDisplayID display = CGMainDisplayID();
     uint32_t count = 0;
     CGGetDisplaysWithPoint(CGPointMake(CGRectGetMidX(window.frame), CGRectGetMidY(window.frame)), 1, &display, &count);
     if (!count) display = CGMainDisplayID();
+    if (chosen) {
+        display = chosen;
+        wholeDisplay = true;
+    }
 
     __block CGImageRef image = nullptr;
     __block CGRect area = CGDisplayBounds(display);

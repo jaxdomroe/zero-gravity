@@ -24,6 +24,12 @@ Splitting by itself never decides anything. If it cuts in the wrong place, Claud
 
 `control/accessibility` describes the app through macOS Accessibility: roles, labels and values, with a number for each element. That is faster and more exact than looking at pixels. Claude can still ask for a picture, for drawings, video and canvases.
 
+## Displays
+
+Claude learns about displays only when the user mentions one. Then it asks `control/displays` for a short text: each display's number from left to right, name, size in inches and points, whether it is the Mac's own screen, where it is compared with the main one, and which apps are on it. `core/display_layout` puts that together. No pictures are involved, so this costs a few dozen words.
+
+With those numbers Claude can move a window to a display, into a half of it or all of it, and picture one display at a time. A window that the user had put somewhere stays there, rather than being moved off their display at the next request.
+
 ## Working beside the user
 
 This is the unusual part. macOS is made for one pointer and one active app.

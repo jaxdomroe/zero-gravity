@@ -6,6 +6,7 @@
 - Choose how it listens: push to talk, “Hey Zero Gravity”, or always on
 - Switch between manual and automatic mode with right ⌘ + right ⌥. Automatic stops asking before sending, deleting and installing, but still asks before spending money or deleting for good
 - Choose the Claude model and effort in the app
+- Knows your displays: “move this to my left monitor”, “open it on the MacBook screen”, “put these side by side on my bigger display”
 
 ## 0.1.0 (2026-12-15)
 

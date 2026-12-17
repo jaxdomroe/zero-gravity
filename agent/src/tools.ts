@@ -105,6 +105,7 @@ export class Toolbox {
     if (typeof result["matches"] === "string") parts.push(result["matches"] || "Nothing matches.");
     if (typeof result["text"] === "string") parts.push(`<text>\n${clip(result["text"], 24_000)}\n</text>`);
     if (Array.isArray(result["apps"])) parts.push(result["apps"].join(", "));
+    if (typeof result["displays"] === "string") parts.push(result["displays"]);
     if (result.screen) parts.push(`<screen>\n${this.#with.desktop.memory.render(result.screen)}\n</screen>`);
     const content: Content[] = [{ type: "text", text: parts.join("\n") || "Done." }];
     if (typeof result["image"] === "string") {
@@ -198,16 +199,26 @@ export class Toolbox {
       tool("read", "Read all the text inside an element, or the whole page or document with id 0.", { id }, ({ id: element }, extra) =>
         this.#inTurn(extra, "Reading", () => desktop.run("read_text", { id: element }))),
 
-      tool("screenshot", "Take a picture of the window you work in, or of everything on the display.", { whole_screen: z.boolean().optional() }, (options, extra) =>
+      tool("screenshot", "Take a picture of the window you work in, or of one whole display. Only one display at a time.", {
+        whole_screen: z.boolean().optional().describe("The whole display your window is on"),
+        display: z.number().int().min(1).optional().describe("Number from displays, for a picture of that whole display instead"),
+      }, (options, extra) =>
         this.#inTurn(extra, "Looking", () => desktop.run("screenshot", options))),
 
       tool("menu", "Choose a command from the app's menu bar.", { path: z.string().describe("Such as: File > Export as PDF…") }, ({ path }, extra) =>
         this.#inTurn(extra, `Choosing ${path}`, async (_, quiet) =>
           (await this.#allowed(checkMenu(path, this.#context()))) ?? desktop.run("menu", { path, ...quiet }))),
 
-      tool("window", "Arrange the window you work in.", {
-        action: z.enum(["left", "right", "maximize", "minimize", "fullscreen", "close", "bring_to_front"]).describe("bring_to_front also moves the user's own keyboard to it"),
-      }, ({ action }, extra) => this.#inTurn(extra, "Arranging the window", (_, quiet) => desktop.run("window", { action, ...quiet }))),
+      tool("window", "Arrange the window you work in: fill a half of its display or all of it, or move it to another display. To arrange another app's window, open_app it first. The window stays where you put it.", {
+        action: z.enum(["left", "right", "top", "bottom", "maximize", "center", "minimize", "fullscreen", "close", "bring_to_front"])
+          .describe("left, right, top and bottom fill that half of the display. center keeps the window's size. bring_to_front also moves the user's own keyboard to it"),
+        display: z.number().int().min(1).optional().describe("Number from displays: do it on that display, moving the window there"),
+      }, ({ action, display }, extra) =>
+        this.#inTurn(extra, display ? `Moving the window to display ${display}` : "Arranging the window", (_, quiet) =>
+          desktop.run("window", { action, ...(display && { display }), ...quiet }))),
+
+      tool("displays", "List the displays by number: name, size, whether it is the Mac's built-in screen, where it is, and which apps are on it. Text only, no pictures.", {}, (_, extra) =>
+        this.#inTurn(extra, "Looking at the displays", () => desktop.run("displays"))),
 
       tool("drag", "Drag from one place to another. Each is an element number, or x and y in the last screenshot.", {
         from: z.object({ id: id.optional(), x: z.number().optional(), y: z.number().optional() }),

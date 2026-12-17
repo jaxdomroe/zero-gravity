@@ -130,3 +130,19 @@ test("automatic mode still asks before spending money", async () => {
   assert.deepEqual(questions, ["Spend money?"]);
   assert.ok(commands.some(({ method }) => method === "click"));
 });
+
+test("windows can be moved to another display", async () => {
+  const { commands, reply } = setUp(fine);
+  await reply(1, ["a", "window", { action: "left", display: 2 }], ["b", "window", { action: "maximize" }]);
+  assert.deepEqual(commands.map(({ method, parameters }) => [method, parameters["action"], parameters["display"]]), [
+    ["window", "left", 2],
+    ["window", "maximize", undefined],
+  ]);
+});
+
+test("the list of displays reaches Claude as text", async () => {
+  const listing = "2 displays, numbered from left to right:\n1. “LG”: 27 inches";
+  const { reply } = setUp((method, parameters) => (method === "displays" ? { ok: true, displays: listing } : fine(method, parameters)));
+  const [result] = await reply(1, ["a", "displays", {}]);
+  assert.equal(textOf(result!), listing);
+});
