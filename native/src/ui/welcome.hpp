@@ -9,7 +9,7 @@
 namespace zg {
 
 /// The app's only window: one row per thing that still has to be allowed, each with a button that does it, and below
-/// them what can be switched on and off.
+/// them what can be switched on and off or chosen.
 /// Main thread only.
 class Welcome {
   public:
@@ -30,7 +30,21 @@ class Welcome {
         std::function<void(bool on)> change;
     };
 
-    Welcome(std::vector<Step> steps, std::vector<Option> options);
+    /// A choice between several things, shown as a pop-up menu.
+    struct Pick {
+        struct Item {
+            NSString* value; ///< nil for the default.
+            NSString* label;
+        };
+        NSString* symbol;
+        NSString* title;
+        NSString* why;
+        std::function<std::vector<Item>()> items; ///< Asked again whenever the window is refreshed.
+        std::function<NSString*()> current;       ///< nil for the default.
+        std::function<void(NSString* value)> change;
+    };
+
+    Welcome(std::vector<Step> steps, std::vector<Option> options, std::vector<Pick> picks = {});
     ~Welcome();
 
     void show();

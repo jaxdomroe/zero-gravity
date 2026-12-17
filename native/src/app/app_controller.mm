@@ -114,6 +114,7 @@ struct AppController::Impl {
     CFTimeInterval workEnded = 0;
     NSTimer* wakeCheck;
     NSString* plan = @"";
+    NSDictionary* choices; ///< Which models and efforts to offer, and the defaults. From the agent.
     uint64_t workNumber = 0;
 
     NSArray<NSString*>* recordings;
@@ -172,6 +173,41 @@ struct AppController::Impl {
             if (NSString* unavailable = updateWakePhrase()) hud.problem(unavailable, nil, nullptr);
         }
         welcome->refresh();
+    }
+
+    /// What can be chosen for `model` or `effort`, the default first.
+    std::vector<Welcome::Pick::Item> choicesFor(NSString* key) {
+        NSString* list = [key isEqual:@"model"] ? @"models" : @"efforts";
+        NSString* fallback = choices[@"defaults"][key];
+        NSString* name = fallback;
+        std::vector<Welcome::Pick::Item> items{{nil, @"Default"}};
+        for (NSDictionary* choice in choices[list]) {
+            items.push_back({choice[@"id"], choice[@"name"]});
+            if ([choice[@"id"] isEqual:fallback]) name = choice[@"name"];
+        }
+        if (name) items[0].label = [NSString stringWithFormat:@"Default (%@)", name];
+        return items;
+    }
+
+    /// Saves a setting that the agent reads, and has it read again.
+    void choose(NSString* key, NSString* value) {
+        if (NSString* problem = settings::set(key, value)) hud.problem(problem, nil, nullptr);
+        else agent.send(@{@"type" : @"settings"});
+        welcome->refresh();
+    }
+
+    NSMenuItem* chooserMenu(NSString* title, NSString* key) {
+        NSMenuItem* parent = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+        NSMenu* submenu = [NSMenu new];
+        NSString* current = settings::word(key);
+        for (const Welcome::Pick::Item& choice : choicesFor(key)) {
+            NSString* value = choice.value;
+            ZGMenuItem* entry = item(choice.label, ^{ choose(key, value); });
+            entry.state = value == current || [value isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
+            [submenu addItem:entry];
+        }
+        parent.submenu = submenu;
+        return parent;
     }
 
     void wokeUp() {
@@ -273,7 +309,10 @@ struct AppController::Impl {
             return;
         }
         if (![type isEqual:@"status"]) trace(@"%@", message);
-        if ([type isEqual:@"account"]) {
+        if ([type isEqual:@"ready"]) {
+            choices = message[@"choices"];
+            welcome->refresh();
+        } else if ([type isEqual:@"account"]) {
             accountKnown = true;
             signedIn = [message[@"signedIn"] boolValue];
             plan = message[@"plan"];
@@ -335,6 +374,9 @@ struct AppController::Impl {
         wake.state = wakePhrase ? NSControlStateValueOn : NSControlStateValueOff;
         [menu addItem:wake];
         [menu addItem:NSMenuItem.separatorItem];
+        [menu addItem:chooserMenu(@"Model", @"model")];
+        [menu addItem:chooserMenu(@"Effort", @"effort")];
+        [menu addItem:NSMenuItem.separatorItem];
         if (signedIn) [menu addItem:item([NSString stringWithFormat:@"Signed in to Claude (%@)", plan.length ? plan.capitalizedString : @"plan"], nil)];
         else [menu addItem:item(@"Sign In to Claude…", ^{ agent.send(@{@"type" : @"sign_in"}); })];
         [menu addItem:item(@"Settings…", ^{ welcome->show(); })];
@@ -379,7 +421,16 @@ struct AppController::Impl {
              @"Start talking without pressing a key. The microphone stays on for that, but nothing you say before the phrase leaves this Mac.",
              [this] { return wakePhrase; }, [this](bool on) { setWakePhrase(on); }},
         };
-        welcome.emplace(std::move(steps), std::move(options));
+        auto pick = [this](NSString* key, NSString* symbol, NSString* title, NSString* why) {
+            return Welcome::Pick{symbol, title, why, [this, key] { return choicesFor(key); }, [key] { return settings::word(key); },
+                                 [this, key](NSString* value) { choose(key, value); }};
+        };
+        std::vector<Welcome::Pick> picks{
+            pick(@"model", @"cpu", @"Model", @"Which Claude model decides what to do. Larger models are slower and use more of your plan."),
+            pick(@"effort", @"gauge.with.dots.needle.33percent", @"Effort",
+                 @"How long Claude may think before it acts. Higher is slower, and only worth it for hard requests."),
+        };
+        welcome.emplace(std::move(steps), std::move(options), std::move(picks));
     }
 
     void rehearseNext() {

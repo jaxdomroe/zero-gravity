@@ -8,7 +8,7 @@ import type { CommandResult, Incoming, Outgoing } from "./protocol.ts";
 import { reflexFor } from "./reflexes.ts";
 import { Replies } from "./replies.ts";
 import { ScreenReads } from "./screen-reads.ts";
-import { loadSettings } from "./settings.ts";
+import { changesConversation, DEFAULTS, EFFORTS, loadSettings, MODELS } from "./settings.ts";
 import { Toolbox } from "./tools.ts";
 
 /** A conversation longer than this gets slower and uses up more of the user's plan, so a fresh one takes over. */
@@ -20,7 +20,7 @@ const REMEMBERED_REQUESTS = 8;
 /** Brings everything together: hears instructions, acts on the simple ones and gives the rest to Claude. */
 export class Conductor {
   readonly #send: (message: Outgoing) => void;
-  readonly #settings = loadSettings();
+  #settings = loadSettings();
   readonly #desktop: Desktop;
   readonly #confirmations: Confirmations;
   readonly #typing: LiveTyping;
@@ -38,6 +38,8 @@ export class Conductor {
   #contextTokens = 0;
   #lastActive = Date.now();
   #restarts = 0;
+  /** The model or effort was changed while Claude was busy: a new conversation starts once it is done. */
+  #changed = false;
 
   /** What was said since Claude was last idle, for judging what the user asked for. */
   #spoken: string[] = [];
@@ -68,7 +70,7 @@ export class Conductor {
   }
 
   async start(): Promise<void> {
-    this.#send({ type: "ready" });
+    this.#send({ type: "ready", choices: { models: MODELS, efforts: EFFORTS, defaults: DEFAULTS } });
     void this.#desktop.run("apps").then((result) => {
       if (Array.isArray(result["apps"])) this.#apps = result["apps"] as string[];
     });
@@ -104,6 +106,9 @@ export class Conductor {
       case "sign_in":
         void signIn(this.#settings).then(() => this.#checkAccount());
         return;
+      case "settings":
+        this.#reloadSettings();
+        return;
     }
   }
 
@@ -115,6 +120,24 @@ export class Conductor {
     const account = await readAccount(this.#settings);
     this.#send({ type: "account", ...account });
     if (account.signedIn && !this.#claude) this.#connect();
+  }
+
+  #reloadSettings(): void {
+    const before = this.#settings;
+    this.#settings = loadSettings();
+    if (!changesConversation(before, this.#settings) || !this.#claude) return;
+    this.#changed = true;
+    if (!this.#busy) this.#startAfresh();
+  }
+
+  /** Continues in a new conversation, which is told in a few words what happened in this one. */
+  #startAfresh(): void {
+    this.#changed = false;
+    const recent = this.#history.slice(-REMEMBERED_REQUESTS);
+    this.#history = recent;
+    this.#recap = recent.map(({ request, reply }) => `“${request}”${reply ? ` → ${reply}` : ""}`).join("; ");
+    this.#replies.clear();
+    this.#connect();
   }
 
   #connect(): void {
@@ -212,13 +235,7 @@ export class Conductor {
     if (this.#claude?.hasUnsent) return;
     this.#busy = false;
     this.#settle();
-    if (this.#contextTokens > LONG_CONVERSATION) {
-      const recent = this.#history.slice(-REMEMBERED_REQUESTS);
-      this.#history = recent;
-      this.#recap = recent.map(({ request, reply: answer }) => `“${request}”${answer ? ` → ${answer}` : ""}`).join("; ");
-      this.#replies.clear();
-      this.#connect();
-    }
+    if (this.#changed || this.#contextTokens > LONG_CONVERSATION) this.#startAfresh();
   }
 
   /** Lets go of the target window once there is nothing left to do. */
@@ -236,6 +253,7 @@ export class Conductor {
     this.#busy = false;
     void this.#claude?.interrupt();
     this.#settle();
+    if (this.#changed) this.#startAfresh();
   }
 
   #problem(error: unknown): void {
