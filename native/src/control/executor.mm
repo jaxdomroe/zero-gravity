@@ -12,6 +12,13 @@ using Clock = std::chrono::steady_clock;
 
 void pause(int milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }
 
+/// Waits while `still` holds, for at most `limit`, checking every `interval` milliseconds. Goes by the clock rather
+/// than by counting checks, because each check asks the app something and can itself take a while.
+template <class Still> void waitWhile(std::chrono::milliseconds limit, int interval, Still still) {
+    const auto deadline = Clock::now() + limit;
+    while (Clock::now() < deadline && still()) pause(interval);
+}
+
 NSDictionary* failure(NSString* message) { return @{@"ok" : @NO, @"error" : message}; }
 NSDictionary* failure(const std::string& message) { return failure(@(message.c_str())); }
 
@@ -140,7 +147,7 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
 
 NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     pause(60); // One or two frames for the app to react.
-    for (int waited = 0; waited < 5000 && !cancelled_() && accessibility_.loading(); waited += 40) pause(40);
+    waitWhile(std::chrono::milliseconds(5000), 40, [&] { return !cancelled_() && accessibility_.loading(); });
     Screen screen = accessibility_.read();
     // A browser only starts describing its pages when first asked to, which takes a moment.
     const bool browser = isBrowser(text(screen.bundle)) && !screen.window.empty();
@@ -201,7 +208,7 @@ NSDictionary* Executor::openApp(NSString* name) {
 
 NSDictionary* Executor::openURL(NSString* address) {
     const pid_t front = frontmostApp().processIdentifier;
-    const std::string before = accessibility_.read().url;
+    const std::string before = accessibility_.url();
     NSRunningApplication* browser = isBrowser(target_.app().bundleIdentifier) ? target_.app() : frontmostApp();
     pid_t pid = 0;
     if (auto problem = zg::openURL(address, browser, pid); !problem.empty()) return failure(problem);
@@ -213,9 +220,11 @@ NSDictionary* Executor::openURL(NSString* address) {
     const auto deadline = Clock::now() + std::chrono::seconds(8);
     while (Clock::now() < deadline && !cancelled_()) {
         keepInFront(front);
-        const Screen screen = accessibility_.read();
-        if (!screen.url.empty() && screen.url != before && !screen.loading) break;
-        if (screen.url == before && !before.empty() && Clock::now() > deadline - std::chrono::seconds(6)) break;
+        const std::string url = accessibility_.url();
+        if (!url.empty() && url != before && !accessibility_.loading()) break;
+        if (url == before && !before.empty() && Clock::now() > deadline - std::chrono::seconds(6)) break;
+        // The address may open in a new tab, which a remembered page would hide.
+        if (url == before) accessibility_.forgetPage();
         pause(40);
     }
     return screenAfter();
@@ -327,11 +336,12 @@ NSDictionary* Executor::click(NSDictionary* p) {
     const pid_t front = frontmostApp().processIdentifier;
     const auto route = [p[@"use_real_pointer"] boolValue] ? input::Route::Pointer : input::Route::Direct;
     const auto button = [p[@"button"] isEqual:@"right"] ? input::Button::Right : input::Button::Left;
-    const std::string before = accessibility_.read().url;
+    const std::string before = accessibility_.url();
     const bool link = number && accessibility_.describe(number).role == "link";
     if (NSString* problem = pressAt(point, number, button, std::clamp([p[@"count"] intValue], 1, 3), route)) return failure(problem);
     if (link) // Give a navigation the chance to start, so the answer shows the new page.
-        for (int waited = 0; waited < 600 && !cancelled_() && !accessibility_.loading() && accessibility_.read().url == before; waited += 60) pause(30);
+        waitWhile(std::chrono::milliseconds(600), 30,
+                  [&] { return !cancelled_() && !accessibility_.loading() && accessibility_.url() == before; });
     NSDictionary* result = screenAfter();
     if (route == input::Route::Direct) keepInFront(front);
     return result;
@@ -366,7 +376,7 @@ NSDictionary* Executor::beginTyping(NSDictionary* p) {
         input::press(target_.address(), "delete");
         pause(20);
     }
-    typist_.begin(target_.address(), lineBreakFor(field, accessibility_.read().url));
+    typist_.begin(target_.address(), lineBreakFor(field, accessibility_.url()));
     cursor_.setMood(CursorOverlay::Mood::Typing);
     return @{@"ok" : @YES};
 }
@@ -377,8 +387,9 @@ NSDictionary* Executor::endTyping(NSDictionary* p) {
     if ([p[@"submit"] boolValue] && !cancelled_()) {
         pause(60);
         input::press(target_.address(), "enter");
-        const std::string before = accessibility_.read().url;
-        for (int waited = 0; waited < 500 && !cancelled_() && !accessibility_.loading() && accessibility_.read().url == before; waited += 60) pause(30);
+        const std::string before = accessibility_.url();
+        waitWhile(std::chrono::milliseconds(500), 30,
+                  [&] { return !cancelled_() && !accessibility_.loading() && accessibility_.url() == before; });
     }
     return screenAfter();
 }

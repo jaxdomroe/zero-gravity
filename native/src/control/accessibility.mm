@@ -40,10 +40,15 @@ NSArray<NSString*>* nodeAttributes() {
     return names;
 }
 
+/// What tells whether a remembered page is still the one in its window, and how far along it is.
+NSArray<NSString*>* pageAttributes() {
+    static NSArray* names = @[ @"AXRole", @"AXWindow", @"AXSize", @"AXURL", @"AXLoaded" ];
+    return names;
+}
+
 /// Fetches everything about an element in one round trip to its app.
-NSDictionary* fetch(id element) {
+NSDictionary* fetch(id element, NSArray<NSString*>* names = nodeAttributes()) {
     CFArrayRef raw = nullptr;
-    NSArray* names = nodeAttributes();
     if (AXUIElementCopyMultipleAttributeValues((__bridge AXUIElementRef)element, (__bridge CFArrayRef)names,
                                                static_cast<AXCopyMultipleAttributeOptions>(0), &raw) != kAXErrorSuccess)
         return nil;
@@ -200,6 +205,11 @@ bool isChromium(pid_t pid) {
     return known[pid] = found;
 }
 
+/// Only browsers and apps built on one have pages that load and have an address.
+bool hasPages(pid_t pid) {
+    return isChromium(pid) || isBrowser([NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier);
+}
+
 } // namespace
 
 std::string toString(id value) {
@@ -260,7 +270,7 @@ std::string Screen::describe() const {
 }
 
 Accessibility::Accessibility(Target& target)
-    : target_(target), ids_([NSMapTable strongToStrongObjectsMapTable]), elements_([NSMutableDictionary dictionary]) {
+    : target_(target), pageWindow_(nil), page_(nil), ids_([NSMapTable strongToStrongObjectsMapTable]), elements_([NSMutableDictionary dictionary]) {
     id everything = CFBridgingRelease(AXUIElementCreateSystemWide());
     AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)everything, 1.0); // Never hang on a frozen app.
 }
@@ -329,14 +339,41 @@ id Accessibility::root() {
     return target_.window();
 }
 
-id Accessibility::webArea(id root) const {
-    // Breadth first: the page is always close to the top.
-    NSMutableArray* queue = root ? [NSMutableArray arrayWithObject:root] : [NSMutableArray array];
-    for (NSUInteger i = 0; i < queue.count && i < 400; ++i) {
-        if (toString(axValue(queue[i], @"AXRole")) == "AXWebArea") return queue[i];
-        if (NSArray* children = axValue(queue[i], @"AXChildren")) [queue addObjectsFromArray:children];
+id Accessibility::webArea(id window, NSDictionary* __strong* state) {
+    if (!window) return nil;
+    // Looking for the page takes hundreds of round trips, checking a remembered one takes one. A page counts as the
+    // same while it is still a page, in this window and on screen: browsers drop the old one when they load a new
+    // document, and a tab that is switched away from leaves the window.
+    if (page_ && [pageWindow_ isEqual:window]) {
+        NSDictionary* now = fetch(page_, pageAttributes());
+        CGSize size = CGSizeZero;
+        if (id extent = now[@"AXSize"]) AXValueGetValue((__bridge AXValueRef)extent, kAXValueTypeCGSize, &size);
+        if (string(now, @"AXRole") == "AXWebArea" && [now[@"AXWindow"] isEqual:window] && size.width > 1 && size.height > 1) {
+            if (state) *state = now;
+            return page_;
+        }
     }
-    return nil;
+    pageWindow_ = window;
+    page_ = nil;
+    // Breadth first: the page is always close to the top.
+    NSMutableArray* queue = [NSMutableArray arrayWithObject:window];
+    for (NSUInteger i = 0; i < queue.count && i < 400; ++i) {
+        NSDictionary* node = fetch(queue[i]);
+        if (string(node, @"AXRole") == "AXWebArea") {
+            page_ = queue[i];
+            break;
+        }
+        if (NSArray* children = node[@"AXChildren"]) [queue addObjectsFromArray:children];
+    }
+    if (state) *state = page_ ? fetch(page_, pageAttributes()) : nil;
+    return page_;
+}
+
+NSDictionary* Accessibility::pageState() {
+    if (!hasPages(target_.pid())) return nil;
+    NSDictionary* state = nil;
+    webArea(root(), &state);
+    return state;
 }
 
 Element Accessibility::make(id element, NSDictionary* node) {
@@ -558,8 +595,14 @@ std::string Accessibility::text(int id) {
 
 bool Accessibility::loading() {
     @autoreleasepool {
-        ::id loaded = axValue(webArea(root()), @"AXLoaded");
+        ::id loaded = pageState()[@"AXLoaded"];
         return loaded && ![loaded boolValue];
+    }
+}
+
+std::string Accessibility::url() {
+    @autoreleasepool {
+        return toString(pageState()[@"AXURL"]);
     }
 }
 

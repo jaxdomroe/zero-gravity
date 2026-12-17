@@ -57,8 +57,16 @@ class Accessibility {
     id element(int id) const;
     Element describe(int id);
 
-    /// True while a page in the target window is still loading.
+    /// True while a page in the target window is still loading. Always false in apps that are neither browsers nor
+    /// built on one. A few round trips, unlike `read`.
     bool loading();
+
+    /// The address of the page in the target window, or "" in apps that are neither browsers nor built on one.
+    /// A few round trips, unlike `read`.
+    std::string url();
+
+    /// Makes the next `url` or `loading` look for the page again, for when a new tab may have taken over.
+    void forgetPage() { page_ = nil; }
 
     /// Asks an app to expose its contents. Browsers and Electron apps only do so on request, and Chrome then
     /// takes two seconds to comply.
@@ -75,9 +83,17 @@ class Accessibility {
     int identify(id element);
     Element make(id element, NSDictionary* attributes);
     id root();
-    id webArea(id root) const;
+
+    /// The page in a window, remembered so that it is only looked for again when the window or the page changes.
+    /// @param state if given, receives the page's role, window, size, address and whether it has loaded.
+    id webArea(id window, NSDictionary* __strong* state = nullptr);
+
+    /// The page's state, or nil in apps that are neither browsers nor built on one.
+    NSDictionary* pageState();
 
     Target& target_;
+    id pageWindow_; ///< The window `page_` was found in.
+    id page_;
     NSMapTable<id, NSNumber*>* ids_;
     NSMutableDictionary<NSNumber*, id>* elements_;
     int nextId_ = 1;
