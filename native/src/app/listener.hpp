@@ -42,8 +42,9 @@ class Listener {
     void warmUp() { microphone_.prepare(); }
 
     /// Whether to keep the microphone open and wait for the wake phrase whenever it is not listening otherwise.
+    /// @param phrase  false to wake up at the first word instead, whatever it is.
     /// @return nil, or why the microphone could not be opened.
-    NSString* waitForWakePhrase(bool wait);
+    NSString* waitForWakePhrase(bool wait, bool phrase = true);
     bool waitsForWakePhrase() const { return waits_; }
 
     /// Keeps a microphone that stays open for hours working.
@@ -59,7 +60,8 @@ class Listener {
 
     /// Plays a sound file as if it were spoken into the microphone, in real time. For tests.
     /// @param asleep start out waiting for the wake phrase.
-    void play(NSString* path, bool asleep = false);
+    /// @param phrase  false to wake up at any word, as when always listening.
+    void play(NSString* path, bool asleep = false, bool phrase = true);
 
     bool listening() const { return listening_; }
 
@@ -90,6 +92,7 @@ class Listener {
 
     // Speech queue only.
     bool asleep_ = false;
+    bool phrase_ = true; ///< Waking up takes the wake phrase, rather than any word.
     VoiceGate gate_{Transcriber::kSampleRate};
     PauseNotice pause_;
     size_t wokenAt_ = 0; ///< Where the wake phrase ends in the transcript. What comes before it is nobody's business.

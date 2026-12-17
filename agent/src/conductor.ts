@@ -216,6 +216,8 @@ export class Conductor {
   #situation(now: CommandResult): string {
     let text = "";
     if (this.#recap) text += `\n\n(Earlier in this session: ${this.#recap})`;
+    if (this.#settings.listening === "always_on")
+      text += "\n\n(The microphone is always on, so this may be overheard rather than said to you: talk with someone else, a call, a video. If it is not meant for you, do nothing and reply “…”.)";
     if (this.#stopped) text += "\n\n(The user stopped what you were doing before. Do not continue it.)";
     if (this.#alreadyDone.length) text += `\n\n(Already done: ${this.#alreadyDone.join("; ")}.)`;
     if (now.user_app && now.user_app !== now.app) text += `\n\n(The user is in ${now.user_app}. You are working in ${now.app}.)`;

@@ -35,6 +35,8 @@ const Settings = z.object({
   billing: z.enum(["plan", "api"]).default("plan"),
   /** "manual" asks before sending, deleting, installing and the like. "automatic" only asks before spending money and deleting for good. */
   mode: z.enum(["manual", "automatic"]).default("manual"),
+  /** How the user starts talking. With "always_on" everything the microphone hears arrives as speech. */
+  listening: z.enum(["push_to_talk", "wake_phrase", "always_on"]).default("push_to_talk"),
 });
 export type Settings = z.infer<typeof Settings>;
 

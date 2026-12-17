@@ -12,7 +12,7 @@ Two programs, each in the language that suits it, talk over a pipe with one JSON
 ## From voice to action
 
 1. **Transcribing.** `speech/transcriber` runs Parakeet Unified 0.6B on the Neural Engine and produces text every 160 ms, looking 160 ms ahead.
-   With the wake phrase switched on, `app/listener` runs the same model while it waits, and drops the text unless `core/wake_phrase` finds “Hey Zero Gravity” in it. Nothing else in the app, and not the agent either, is told about anything before that. `core/voice_gate` keeps the model idle while the room is quiet.
+   With the wake phrase switched on, `app/listener` runs the same model while it waits, and drops the text unless `core/wake_phrase` finds “Hey Zero Gravity” in it. When always listening, the first word wakes it instead. Nothing else in the app, and not the agent either, is told about anything before that. `core/voice_gate` keeps the model idle while the room is quiet.
 2. **Splitting.** `core/clause_segmenter` cuts the growing transcript into instructions. It cuts when the next instruction begins ("…, scroll down") or after a pause. It waits longer when a sentence sounds unfinished, and while someone dictates.
 3. **Reflexes.** `agent/src/reflexes.ts` does what can only mean one thing at once, such as "scroll down" or "open Notes". Claude hears about it with the next message.
 4. **Claude.** Everything else goes into one running conversation. New pieces are added while Claude is working, without starting over. It gets the current screen with the first piece, and after that only what changed.
@@ -54,6 +54,6 @@ Optional, in `~/Library/Application Support/Zero Gravity/settings.json`. The app
 | `effort` | `"low"` | How much it may think: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Higher is slower. Models that do not support a level use the closest one they do |
 | `billing` | `"plan"` | `"plan"` uses the signed-in Claude plan. `"api"` uses the `ANTHROPIC_API_KEY` environment variable |
 | `mode` | `"manual"` | `"automatic"` only asks before spending money, deleting for good and commands that can do either. Right ⌘ + right ⌥ switches it |
-| `wakePhrase` | `false` | Whether to listen for “Hey Zero Gravity”. Also a switch in the app's window, which needs no restart |
+| `listening` | `"push_to_talk"` | `"wake_phrase"` also listens for “Hey Zero Gravity”. `"always_on"` treats everything it hears as an instruction. The talk key works in all of them. Replaces `wakePhrase`, which is still read if `listening` is missing |
 
 Apps opened from Finder do not see variables set in a shell. For `"api"`, run `launchctl setenv ANTHROPIC_API_KEY …` first, or start the app from a terminal.

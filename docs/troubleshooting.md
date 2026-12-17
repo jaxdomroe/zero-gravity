@@ -8,7 +8,7 @@ First run `scripts/doctor.sh`: open Terminal, type `bash` and a space, drag the 
 
 **Nothing happens when I hold the key.** It is the *right* Option key. Open Zero Gravity again and check that every permission has a green tick. Right after an installation, speech recognition needs a few seconds to get ready.
 
-**It does not react to “Hey Zero Gravity”.** Switch it on in Zero Gravity's window first. It needs every permission there except Screen Recording, and a Claude sign-in. Say all three words. Loud music or a noisy room can drown them out, and the talk key always works.
+**It does not react to “Hey Zero Gravity”.** Choose it under Listening in Zero Gravity's window first. It needs every permission there except Screen Recording, and a Claude sign-in. Say all three words. Loud music or a noisy room can drown them out, and the talk key always works.
 
 **Music sounds worse in my wireless headphones.** Most Bluetooth headphones switch to a lower quality while their microphone is on, and “Hey Zero Gravity” keeps it on. Choose your Mac's own microphone in System Settings › Sound › Input.
 
