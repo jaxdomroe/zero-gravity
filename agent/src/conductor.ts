@@ -6,6 +6,7 @@ import { LiveTyping } from "./live-typing.ts";
 import { isTerminal } from "./policy.ts";
 import type { CommandResult, Incoming, Outgoing } from "./protocol.ts";
 import { reflexFor } from "./reflexes.ts";
+import { Replies } from "./replies.ts";
 import { loadSettings } from "./settings.ts";
 import { Toolbox } from "./tools.ts";
 
@@ -23,7 +24,7 @@ export class Conductor {
   readonly #confirmations: Confirmations;
   readonly #typing: LiveTyping;
   readonly #tools: Toolbox;
-  readonly #batches = new Map<string, number>();
+  readonly #replies = new Replies();
 
   #claude: Claude | undefined;
   #apps: string[] = [];
@@ -58,7 +59,8 @@ export class Conductor {
       typing: this.#typing,
       spoken: () => this.#spoken.join(". "),
       acting: (label) => this.#send({ type: "status", state: "acting", label }),
-      batchOf: (callId) => this.#batches.get(callId) ?? -1,
+      batchOf: (callId) => this.#replies.batchOf(callId),
+      followed: (callId) => this.#replies.followed(callId),
     });
   }
 
@@ -114,10 +116,11 @@ export class Conductor {
     this.#contextTokens = 0;
     this.#claude = new Claude(this.#settings, this.#tools.serve(), {
       toolOpened: (callId, name, batch, earlier) => {
-        this.#batches.set(callId, batch);
+        this.#replies.opened(callId, batch);
         if (name === "type_text") this.#typing.open(callId, earlier);
       },
       toolInput: (callId, fragment) => this.#typing.feed(callId, fragment),
+      toolClosed: (callId) => this.#replies.closed(callId),
       finished: (reply, contextTokens) => this.#finished(reply, contextTokens),
       failed: (kind, text) => {
         if (kind === "signed_out") this.#send({ type: "account", signedIn: false, plan: "" });
@@ -207,7 +210,7 @@ export class Conductor {
       const recent = this.#history.slice(-REMEMBERED_REQUESTS);
       this.#history = recent;
       this.#recap = recent.map(({ request, reply: answer }) => `“${request}”${answer ? ` → ${answer}` : ""}`).join("; ");
-      this.#batches.clear();
+      this.#replies.clear();
       this.#connect();
     }
   }

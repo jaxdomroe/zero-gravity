@@ -71,6 +71,9 @@ void Executor::stop() {
 }
 
 NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
+    // The agent leaves the screen out when another of Claude's actions follows at once. Reading-only commands
+    // exist to show it, so they always do.
+    wantsScreen_ = ![p[@"screen"] isEqual:@NO] || [method isEqualToString:@"screen"] || [method isEqualToString:@"begin"];
     if ([method isEqualToString:@"begin"]) return begin();
     if ([method isEqualToString:@"release"]) {
         target_.release();
@@ -150,6 +153,7 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
 NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     pause(60); // One or two frames for the app to react.
     waitWhile(std::chrono::milliseconds(5000), 40, [&] { return !cancelled_() && accessibility_.loading(); });
+    if (!wantsScreen_) return quietResult(extra);
     Screen screen = accessibility_.read();
     // A browser only starts describing its pages when first asked to, which takes a moment.
     const bool browser = isBrowser(text(screen.bundle)) && !screen.window.empty();
@@ -161,6 +165,18 @@ NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     NSMutableDictionary* result = [@{
         @"ok" : @YES, @"app" : text(screen.app), @"bundle" : text(screen.bundle), @"url" : text(screen.url),
         @"behind" : @(!target_.inFront()), @"screen" : text(screen.describe())
+    } mutableCopy];
+    [result addEntriesFromDictionary:extra];
+    return result;
+}
+
+NSDictionary* Executor::quietResult(NSDictionary* extra) {
+    NSRunningApplication* app = target_.app();
+    // The safety checks need the page as well as the app: sending in a web chat is asked about, typing elsewhere not.
+    const std::string url = accessibility_.url();
+    NSMutableDictionary* result = [@{
+        @"ok" : @YES, @"app" : app.localizedName ?: @"", @"bundle" : app.bundleIdentifier ?: @"", @"url" : text(url),
+        @"behind" : @(!target_.inFront())
     } mutableCopy];
     [result addEntriesFromDictionary:extra];
     return result;
