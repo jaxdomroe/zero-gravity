@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Say “Hey Zero Gravity” instead of pressing a key. Off until you switch it on. It listens on the Mac itself, and nothing said before the phrase is sent to Claude
+- Choose how it listens: push to talk, “Hey Zero Gravity”, or always on
+- Switch between manual and automatic mode with right ⌘ + right ⌥. Automatic stops asking before sending, deleting and installing, but still asks before spending money or deleting for good
+- Choose the Claude model and effort in the app
 
 ## 0.1.0 (2026-12-15)
 

@@ -108,7 +108,7 @@ struct AppController::Impl {
     ZGAppDelegate* appDelegate = [ZGAppDelegate new];
     NSMutableArray<NSDictionary*>* waiting = [NSMutableArray array]; ///< Commands that came before there was an executor.
     bool speechReady = false, signedIn = false, accountKnown = false, working = false;
-    bool wakePhrase = settings::wakePhrase();
+    settings::Listening listening = settings::listening();
     bool awake = false;  ///< Listening because of the wake phrase.
     bool locked = false; ///< Somebody at the lock screen must not be able to use this Mac by talking to it.
     CFTimeInterval workEnded = 0;
@@ -150,26 +150,29 @@ struct AppController::Impl {
     /// @return nil, or why the microphone could not be opened.
     NSString* updateWakePhrase() {
         if (recordings) return nil;
-        if (wakePhrase && !wakeCheck) {
+        const bool waiting = listening != settings::Listening::PushToTalk;
+        if (waiting && !wakeCheck) {
             wakeCheck = [NSTimer scheduledTimerWithTimeInterval:kWakeCheck repeats:YES block:^(NSTimer*) {
                 updateWakePhrase();
                 listener.checkMicrophone();
             }];
             wakeCheck.tolerance = kWakeCheck / 2;
-        } else if (!wakePhrase) {
+        } else if (!waiting) {
             [wakeCheck invalidate];
             wakeCheck = nil;
         }
         const bool able = speechReady && signedIn && executor && !locked && permissions::granted(permissions::Kind::Microphone);
-        if (awake && (locked || !wakePhrase)) listener.abandon();
-        return listener.waitForWakePhrase(wakePhrase && able);
+        if (awake && (locked || !waiting)) listener.abandon();
+        return listener.waitForWakePhrase(waiting && able, listening == settings::Listening::WakePhrase);
     }
 
-    void setWakePhrase(bool on) {
-        if (NSString* problem = settings::setWakePhrase(on)) {
+    void setListening(settings::Listening chosen) {
+        if (NSString* problem = settings::setListening(chosen)) {
             hud.problem(problem, nil, nullptr);
         } else {
-            wakePhrase = on;
+            listening = chosen;
+            agent.send(@{@"type" : @"settings"});
+            const bool on = chosen != settings::Listening::PushToTalk;
             if (on && !permissions::granted(permissions::Kind::Microphone)) permissions::request(permissions::Kind::Microphone);
             if (NSString* unavailable = updateWakePhrase()) hud.problem(unavailable, nil, nullptr);
         }
@@ -382,9 +385,15 @@ struct AppController::Impl {
         if (listener.listening()) [menu addItem:item(@"Stop Listening", ^{ listener.stop(); })];
         else [menu addItem:item(@"Start Listening", ^{ listen(); })];
         if (working) [menu addItem:item(@"Stop Working (Esc)", ^{ stopEverything(); })];
-        ZGMenuItem* wake = item(@"Listen for “Hey Zero Gravity”", ^{ setWakePhrase(!wakePhrase); });
-        wake.state = wakePhrase ? NSControlStateValueOn : NSControlStateValueOff;
-        [menu addItem:wake];
+        [menu addItem:NSMenuItem.separatorItem];
+        using settings::Listening;
+        for (auto [way, title] : {std::pair{Listening::PushToTalk, @"Push to Talk"}, std::pair{Listening::WakePhrase, @"Listen for “Hey Zero Gravity”"},
+                                  std::pair{Listening::AlwaysOn, @"Always Listening"}}) {
+            const Listening chosen = way; // Blocks cannot capture structured bindings.
+            ZGMenuItem* choice = item(title, ^{ setListening(chosen); });
+            choice.state = listening == chosen ? NSControlStateValueOn : NSControlStateValueOff;
+            [menu addItem:choice];
+        }
         [menu addItem:NSMenuItem.separatorItem];
         const bool automatic = settings::automatic();
         ZGMenuItem* manual = item(@"Manual: Asks Before Sending or Deleting", ^{ setAutomatic(false); });
@@ -437,16 +446,26 @@ struct AppController::Impl {
             {@"person.crop.circle.fill", @"Claude", @"Sign in with your own Claude account. Zero Gravity uses the plan you already have.", @"Sign In…",
              [this] { return signedIn; }, [this] { agent.send(@{@"type" : @"sign_in"}); }},
         };
-        std::vector<Welcome::Option> options{
-            {@"waveform", @"Listen for “Hey Zero Gravity”",
-             @"Start talking without pressing a key. The microphone stays on for that, but nothing you say before the phrase leaves this Mac.",
-             [this] { return wakePhrase; }, [this](bool on) { setWakePhrase(on); }},
-        };
+        std::vector<Welcome::Option> options;
         auto pick = [this](NSString* key, NSString* symbol, NSString* title, NSString* why) {
             return Welcome::Pick{symbol, title, why, [this, key] { return choicesFor(key); }, [key] { return settings::word(key); },
                                  [this, key](NSString* value) { choose(key, value); }};
         };
         std::vector<Welcome::Pick> picks{
+            {@"waveform", @"Listening",
+             @"Push to talk: only while you hold the right ⌥ key. “Hey Zero Gravity”: also when you say that first; nothing said before it "
+             @"leaves this Mac. Always on: everything it hears is sent to Claude as text, including what you say to other people.",
+             [] {
+                 return std::vector<Welcome::Pick::Item>{{nil, @"Push to talk"}, {@"wake_phrase", @"“Hey Zero Gravity”"}, {@"always_on", @"Always on"}};
+             },
+             [this]() -> NSString* {
+                 return listening == settings::Listening::AlwaysOn ? @"always_on" : listening == settings::Listening::WakePhrase ? @"wake_phrase" : nil;
+             },
+             [this](NSString* value) {
+                 setListening([value isEqual:@"always_on"]     ? settings::Listening::AlwaysOn
+                              : [value isEqual:@"wake_phrase"] ? settings::Listening::WakePhrase
+                                                               : settings::Listening::PushToTalk);
+             }},
             {@"checkmark.shield", @"Mode",
              @"Manual asks before sending, deleting or installing anything you didn’t ask for. Automatic only asks before spending money or "
              @"deleting for good. Hold the right ⌘ key and tap the right ⌥ key to switch.",

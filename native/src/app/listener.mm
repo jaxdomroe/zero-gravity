@@ -1,7 +1,9 @@
 #include "app/listener.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <optional>
 #include <thread>
 
 #include "app/paths.hpp"
@@ -37,7 +39,8 @@ void Listener::prepare(std::function<void(NSString*)> done) {
     });
 }
 
-NSString* Listener::waitForWakePhrase(bool wait) {
+NSString* Listener::waitForWakePhrase(bool wait, bool phrase) {
+    dispatch_async(queue_, ^{ phrase_ = phrase; });
     if (wait == waits_) return nil;
     waits_ = wait;
     if (listening_) return nil; // Takes effect once that is over.
@@ -137,7 +140,9 @@ bool Listener::hearWakePhrase(std::vector<float> samples) {
         return false;
     }
     transcriber_.feed(audio.data(), audio.size());
-    const auto end = findWakePhrase(transcriber_.text());
+    const std::string& heard = transcriber_.text();
+    const bool spoken = std::any_of(heard.begin(), heard.end(), [](unsigned char c) { return std::isalnum(c) || c >= 0x80; });
+    const auto end = phrase_ ? findWakePhrase(heard) : spoken ? std::optional<size_t>(0) : std::nullopt;
     if (!end) {
         transcriber_.shortenText(kOverheard);
         return false;
@@ -190,10 +195,13 @@ void Listener::deliver(std::vector<Clause> clauses) {
     }
 }
 
-void Listener::play(NSString* path, bool asleep) {
+void Listener::play(NSString* path, bool asleep, bool phrase) {
     listening_ = !asleep;
     waits_ = asleep;
-    dispatch_async(queue_, ^{ startOver(asleep); });
+    dispatch_async(queue_, ^{
+        phrase_ = phrase;
+        startOver(asleep);
+    });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         std::vector<float> audio = readAudioFile(path);
         audio.resize(audio.size() + Transcriber::kSampleRate); // A second of quiet at the end.

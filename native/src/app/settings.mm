@@ -5,7 +5,8 @@
 namespace zg::settings {
 namespace {
 
-NSString* const kWakePhrase = @"wakePhrase";
+NSString* const kListening = @"listening";
+NSString* const kWakePhrase = @"wakePhrase"; ///< Before there was `listening`: true for the wake phrase.
 
 NSString* file() { return [paths::support() stringByAppendingPathComponent:@"settings.json"]; }
 
@@ -19,12 +20,20 @@ NSDictionary* load() {
 
 } // namespace
 
-bool wakePhrase() {
-    id value = load()[kWakePhrase];
-    return [value isKindOfClass:NSNumber.class] && [value boolValue];
+Listening listening() {
+    NSString* chosen = word(kListening);
+    if ([chosen isEqualToString:@"always_on"]) return Listening::AlwaysOn;
+    if ([chosen isEqualToString:@"wake_phrase"]) return Listening::WakePhrase;
+    if (chosen) return Listening::PushToTalk;
+    id old = load()[kWakePhrase];
+    return [old isKindOfClass:NSNumber.class] && [old boolValue] ? Listening::WakePhrase : Listening::PushToTalk;
 }
 
-NSString* setWakePhrase(bool on) { return set(kWakePhrase, @(on)); }
+NSString* setListening(Listening listening) {
+    NSString* value = listening == Listening::AlwaysOn ? @"always_on" : listening == Listening::WakePhrase ? @"wake_phrase" : @"push_to_talk";
+    if (NSString* problem = set(kListening, value)) return problem;
+    return set(kWakePhrase, nil);
+}
 
 bool automatic() { return [word(@"mode") isEqualToString:@"automatic"]; }
 

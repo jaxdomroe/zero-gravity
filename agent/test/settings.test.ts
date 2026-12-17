@@ -21,6 +21,7 @@ test("reads a chosen model and effort", () => {
   const settings = loadSettings(file(JSON.stringify({ model: "claude-opus-5-5", effort: "xhigh", listening: "always_on" })));
   assert.equal(settings.model, "claude-opus-5-5");
   assert.equal(settings.effort, "xhigh");
+  assert.equal(settings.listening, "always_on");
 });
 
 test("one value that cannot be used leaves the others alone", () => {

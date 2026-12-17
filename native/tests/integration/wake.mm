@@ -1,4 +1,4 @@
-// Says things with the Mac's own voices and checks what gets past the wake phrase. Uses the real speech model, but
+// Says things with the Mac's own voices and checks what gets past the wake phrase, and what always listening hears. Uses the real speech model, but
 // neither the microphone nor Claude.
 
 #import <AppKit/AppKit.h>
@@ -15,6 +15,7 @@ struct Scene {
     bool wakes;
     NSString* expected; ///< Has to be in what is handed over, in lower case. Empty: nothing may be handed over.
     bool sleepsAfterwards = false; ///< Stop listening a moment after the first instruction.
+    bool alwaysOn = false;         ///< Any word wakes it, not only the phrase.
 };
 
 NSString* record(const Scene& scene) {
@@ -46,6 +47,10 @@ int main() {
             {@"Samantha", @"Hey Zero Gravity, scroll down. [[slnc 5000]] The secret is swordfish.", true, @"scroll down", true},
             {@"Samantha", @"Open Notes. The secret is swordfish. Stop. Scroll down.", false, @""},
             {@"Daniel", @"In zero gravity, astronauts float around the cabin. Hey, that looks like fun.", false, @""},
+            {@"Samantha", @"Open Notes and write a packing list.", true, @"packing list", false, true},
+            {@"Daniel", @"[[slnc 1500]] Scroll down.", true, @"scroll down", false, true},
+            {@"Karen", @"Hey Zero Gravity, open Safari.", true, @"safari", false, true},
+            {@"Samantha", @"[[slnc 3000]]", false, @"", false, true},
         };
 
         bool done = false;
@@ -63,6 +68,7 @@ int main() {
                 sleeping = true;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ speaking->stop(); });
             },
+            .paused = [] {},
             .stopWord = [&] { [instructions appendString:@"(stop) | "]; },
             .failed = [&](NSString* problem) { std::printf("%s\n", problem.UTF8String); },
             .ended = [&] { if (sleeping) sleeping = false; else done = true; },
@@ -91,12 +97,12 @@ int main() {
                 ++skipped;
                 continue;
             }
-            listener.play(recording, true);
+            listener.play(recording, true, !next.alwaysOn);
             spinUntil(done);
             [NSFileManager.defaultManager removeItemAtPath:recording error:nil];
 
             NSString* out = [heard stringByAppendingString:instructions].lowercaseString;
-            const bool ok = woke == next.wakes && ![out containsString:@"swordfish"] && ![out containsString:@"gravity"] &&
+            const bool ok = woke == next.wakes && ![out containsString:@"swordfish"] && (next.alwaysOn || ![out containsString:@"gravity"]) &&
                             (next.expected.length ? [instructions.lowercaseString containsString:next.expected] : out.length == 0);
             failures += !ok;
             std::printf("%s %s: %s\n     %s, handed over: %s\n", ok ? "ok  " : "FAIL", next.voice.UTF8String, next.speech.UTF8String,
