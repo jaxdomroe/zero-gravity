@@ -4,7 +4,12 @@ import type { ScreenElement } from "./screen.ts";
 export interface Question {
   title: string;
   detail: string;
+  /** Asked in automatic mode too: spending money, and what cannot be undone. */
+  always?: boolean;
 }
+
+/** In automatic mode only the questions that are always asked remain. */
+export const mustAsk = (question: Question, automatic: boolean): boolean => !automatic || question.always === true;
 
 export interface Context {
   /** Everything the user said for the current request. */
@@ -20,16 +25,20 @@ interface Rule {
   /** Words by which the user asks for it themselves. Without these, it always needs a yes. */
   asked?: RegExp;
   title: string;
+  /** Asked in automatic mode too. */
+  always?: boolean;
 }
 
 // Order matters: the strictest rule that fits decides.
 const RULES: Rule[] = [
   {
     title: "Spend money?",
+    always: true,
     label: /\b(buy|pay|purchase|place (your |my )?order|order now|complete (order|purchase)|confirm (order|payment|purchase|transfer)|send money|transfer|donate|place bid|bid now|book now|reserve now|start (free )?trial|upgrade (now|plan|to))\b/i,
   },
   {
     title: "Delete this for good?",
+    always: true,
     label: /\b(empty (the )?(trash|bin)|delete (immediately|permanently|forever|account|all)|permanently delete|erase|format|factory reset|wipe|close account|deactivate|don[’']t save|discard changes)\b/i,
   },
   {
@@ -77,7 +86,7 @@ function judge(label: string, where: string, context: Context): Question | undef
   for (const rule of RULES) {
     if (!rule.label.test(label)) continue;
     if (rule.asked && asksFor(rule.asked, context.spoken)) continue;
-    return { title: rule.title, detail: where };
+    return { title: rule.title, detail: where, ...(rule.always && { always: true }) };
   }
   return undefined;
 }
@@ -114,6 +123,9 @@ export function checkKeys(keys: string, context: Context): Question | undefined 
 // Commands that only look at things. Anything else is shown to the user first.
 const HARMLESS = new Set(["ls", "pwd", "date", "cal", "df", "du", "sw_vers", "uptime", "whoami", "which", "stat", "wc", "mdfind", "mdls", "ps", "head", "tail", "cat", "file", "networksetup -getairportnetwork", "pmset -g", "system_profiler"]);
 const SECRETS = /\.ssh|\.env|keychain|credential|\.aws|\.netrc|\.claude|\.gnupg|password|token|secret|Cookies/i;
+/** Commands that can destroy or give away something for good. They are asked about in automatic mode too. */
+const DESTRUCTIVE =
+  /(^|[;&|(`\n]\s*|\b(sudo|xargs|exec|env|nohup|time)\s+)(\S*\/)?(rm|rmdir|srm|shred|dd|mkfs\S*|newfs\S*|diskutil|fdisk|kill|killall|pkill|shutdown|reboot|halt|launchctl|chmod|chown|truncate|tmutil|csrutil|nvram|security|sudo|mv|scp|rsync|curl|wget|ssh|osascript|trash)\b|\bdefaults\s+(delete|write)\b|\bgit\s+(push|reset|clean|checkout|restore|branch\s+-D)\b|\bfind\b.*\s-(delete|exec)\b|>(?!&|\s*\/dev\/null)/;
 const VOLUME = /^osascript -e (['"])set volume( output volume \d{1,3}| output muted (true|false)| with output muted| without output muted| \d)\1$/;
 
 export function checkShell(command: string): Question | undefined {
@@ -122,7 +134,7 @@ export function checkShell(command: string): Question | undefined {
   const words = line.split(/\s+/);
   const known = HARMLESS.has(words[0] ?? "") || HARMLESS.has(words.slice(0, 2).join(" "));
   if (known && !/[;&|<>`$(){}\n\\]/.test(line) && !SECRETS.test(line)) return undefined;
-  return { title: "Run this command?", detail: shorten(line, 400) };
+  return { title: "Run this command?", detail: shorten(line, 400), ...((DESTRUCTIVE.test(line) || SECRETS.test(line)) && { always: true }) };
 }
 
 function shorten(text: string, limit = 120): string {

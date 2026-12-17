@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Confirmations } from "./confirm.ts";
 import type { Desktop } from "./desktop.ts";
 import type { LiveTyping } from "./live-typing.ts";
-import { checkClick, checkKeys, checkMenu, checkShell, checkSubmit, type Context, type Question } from "./policy.ts";
+import { checkClick, checkKeys, checkMenu, checkShell, checkSubmit, mustAsk, type Context, type Question } from "./policy.ts";
 import type { CommandResult } from "./protocol.ts";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -20,6 +20,8 @@ export interface Tooling {
   typing: LiveTyping;
   /** What the user said for the current request. */
   spoken: () => string;
+  /** True in automatic mode, where only some things are checked with the user. */
+  automatic: () => boolean;
   /** Tells the user what is being done. */
   acting: (label: string) => void;
   /** Which of Claude's replies a call belongs to. */
@@ -120,7 +122,7 @@ export class Toolbox {
   }
 
   async #allowed(question: Question | undefined, aboutWindow = true): Promise<Reply | undefined> {
-    if (!question) return undefined;
+    if (!question || !mustAsk(question, this.#with.automatic())) return undefined;
     // Nobody can say yes to something they cannot see.
     if (aboutWindow) await this.#with.desktop.run("show");
     const answer = await this.#with.confirmations.ask(question);

@@ -63,6 +63,7 @@ export class Conductor {
       confirmations: this.#confirmations,
       typing: this.#typing,
       spoken: () => this.#spoken.join(". "),
+      automatic: () => this.#settings.mode === "automatic",
       acting: (label) => this.#send({ type: "status", state: "acting", label }),
       batchOf: (callId) => this.#replies.batchOf(callId),
       followed: (callId) => this.#replies.followed(callId),

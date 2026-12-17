@@ -33,6 +33,7 @@ That's all. Run the same step again at any time to update or repair it.
 | Stop everything | Say **“stop”** or press **Esc** |
 | Answer a question | Say **“yes”** or **“no”**, or click |
 | Change settings and permissions, or quit | Open Zero Gravity again from your Applications folder |
+| Switch between manual and automatic mode | Hold the **right ⌘ key** and tap the **right ⌥ key**. [What the modes do](#use-it) |
 | Choose the Claude model and how hard it thinks | **Model** and **Effort** in the same window, or in the menu bar icon's menu. **Default** shows what it uses if you don't choose |
 
 Some things to try:
@@ -42,7 +43,7 @@ Some things to try:
 - “Reply to Sam that I'll be ten minutes late.”
 - “Set the volume to thirty percent.”
 
-It asks before it presses anything that spends money or deletes something for good. It also asks before it sends, deletes or installs something that you did not ask for yourself. It recognises these by what the button says, so an oddly named one can slip through, and it can make other mistakes too. Keep an eye on it when something matters.
+It asks before it presses anything that spends money or deletes something for good. In **manual** mode, which is how it starts, it also asks before it sends, deletes or installs something that you did not ask for yourself, and before it runs a command that changes something. In **automatic** mode it skips those questions, though it still asks before commands that can delete or send things away for good. Hold the **right Command key (⌘)** and tap the **right Option key (⌥)** to switch between the two. It recognises these by what the button says, so an oddly named one can slip through, and it can make other mistakes too. Keep an eye on it when something matters.
 
 ### Hey Zero Gravity
 
