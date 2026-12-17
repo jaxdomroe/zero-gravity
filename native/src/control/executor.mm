@@ -29,6 +29,17 @@ Typist::LineBreak lineBreakFor(id field, const std::string& url) {
     return web && !document ? Typist::LineBreak::ShiftReturn : Typist::LineBreak::Return;
 }
 
+/// The address of the page in a browser window, found without reading the rest of the window.
+std::string pageURL(id window) {
+    // Breadth first: the page is always close to the top.
+    NSMutableArray* queue = window ? [NSMutableArray arrayWithObject:window] : [NSMutableArray array];
+    for (NSUInteger i = 0; i < queue.count && i < 400; ++i) {
+        if (toString(axValue(queue[i], @"AXRole")) == "AXWebArea") return toString(axValue(queue[i], @"AXURL"));
+        if (NSArray* children = axValue(queue[i], @"AXChildren")) [queue addObjectsFromArray:children];
+    }
+    return {};
+}
+
 bool supports(id element, NSString* action) {
     CFArrayRef names = nullptr;
     AXUIElementCopyActionNames((__bridge AXUIElementRef)element, &names);
@@ -62,6 +73,9 @@ void Executor::stop() {
 }
 
 NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
+    // The agent leaves the screen out when another of Claude's actions follows at once. Reading-only commands
+    // exist to show it, so they always do.
+    wantsScreen_ = ![p[@"screen"] isEqual:@NO] || [method isEqualToString:@"screen"] || [method isEqualToString:@"begin"];
     if ([method isEqualToString:@"begin"]) return begin();
     if ([method isEqualToString:@"release"]) {
         target_.release();
@@ -141,6 +155,7 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
 NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     pause(60); // One or two frames for the app to react.
     for (int waited = 0; waited < 5000 && !cancelled_() && accessibility_.loading(); waited += 40) pause(40);
+    if (!wantsScreen_) return quietResult(extra);
     Screen screen = accessibility_.read();
     // A browser only starts describing its pages when first asked to, which takes a moment.
     const bool browser = isBrowser(text(screen.bundle)) && !screen.window.empty();
@@ -152,6 +167,18 @@ NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     NSMutableDictionary* result = [@{
         @"ok" : @YES, @"app" : text(screen.app), @"bundle" : text(screen.bundle), @"url" : text(screen.url),
         @"behind" : @(!target_.inFront()), @"screen" : text(screen.describe())
+    } mutableCopy];
+    [result addEntriesFromDictionary:extra];
+    return result;
+}
+
+NSDictionary* Executor::quietResult(NSDictionary* extra) {
+    NSRunningApplication* app = target_.app();
+    // The safety checks need the page as well as the app: sending in a web chat is asked about, typing elsewhere not.
+    const std::string url = Accessibility::pausesWhenCovered(target_.pid()) ? pageURL(target_.window()) : "";
+    NSMutableDictionary* result = [@{
+        @"ok" : @YES, @"app" : app.localizedName ?: @"", @"bundle" : app.bundleIdentifier ?: @"", @"url" : text(url),
+        @"behind" : @(!target_.inFront())
     } mutableCopy];
     [result addEntriesFromDictionary:extra];
     return result;

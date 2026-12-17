@@ -8,6 +8,8 @@ export interface ClaudeEvents {
   /** A tool call has started to arrive. `earlier` are the calls before it in the same reply. */
   toolOpened(callId: string, name: string, batch: number, earlier: string[]): void;
   toolInput(callId: string, fragment: string): void;
+  /** All of a tool call's arguments have arrived. */
+  toolClosed(callId: string): void;
   /** Claude has nothing left to do. */
   finished(reply: string, contextTokens: number): void;
   failed(kind: ProblemKind, message: string): void;
@@ -108,6 +110,9 @@ export class Claude {
           } else if (event.type === "content_block_delta" && event.delta.type === "input_json_delta") {
             const id = blocks.get(event.index);
             if (id) this.#events.toolInput(id, event.delta.partial_json);
+          } else if (event.type === "content_block_stop") {
+            const id = blocks.get(event.index);
+            if (id) this.#events.toolClosed(id);
           }
         } else if (message.type === "assistant" && message.error) {
           const text = message.message.content.map((block) => (block.type === "text" ? block.text : "")).join(" ").trim();
