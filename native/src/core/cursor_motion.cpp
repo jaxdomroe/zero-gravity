@@ -12,7 +12,8 @@ CursorMotion::CursorMotion(Point from, Point to) : from_(from), to_(to) {
         control_ = to;
         return;
     }
-    duration_ = std::clamp(0.10 + 0.055 * std::log2(1 + distance / 20), 0.14, 0.42);
+    // About a third quicker than a relaxed hand: the user can still follow it, and each action waits less for it.
+    duration_ = std::clamp(0.07 + 0.04 * std::log2(1 + distance / 20), 0.10, 0.28);
     // Bend upwards on screen whichever way the cursor travels; a constant side would look mechanical.
     const double bend = std::min(distance * 0.12, 60.0) * (dx >= 0 ? 1 : -1);
     control_ = {from.x + dx / 2 + dy / distance * bend, from.y + dy / 2 - dx / distance * bend};
