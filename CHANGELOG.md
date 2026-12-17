@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-17)
 
 - Say “Hey Zero Gravity” instead of pressing a key. Off until you switch it on. It listens on the Mac itself, and nothing said before the phrase is sent to Claude
+- Faster: it starts reading the screen as soon as you pause, skips reading it between steps that follow straight on, scrolls with less waiting, and its cursor moves about a third quicker
 
 ## 0.1.0 (2026-12-15)
 
