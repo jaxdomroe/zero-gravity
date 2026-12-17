@@ -2,7 +2,7 @@
 
 | What | Where it goes |
 | --- | --- |
-| Your voice | Stays in this Mac's memory. The microphone is only open while you hold the key or talk hands-free, unless you switch on “Hey Zero Gravity” |
+| Your voice | Stays in this Mac's memory. The microphone is only open while you hold the key or talk hands-free, unless you choose “Hey Zero Gravity” or Always on |
 | The words you said | Sent to Claude |
 | What is said before “Hey Zero Gravity” | Stays in this Mac's memory, and is never sent, shown or saved. See below |
 | Text and buttons in the app it works in | Sent to Claude along with what you say, and after each step. At first that is the app you are in, until it switches to another |
@@ -23,6 +23,10 @@ The microphone then stays on, and macOS shows its orange dot all the time. Speec
 From the phrase on, **everything** the microphone hears is sent to Claude as text, including other people in the room and the television. The panel at the bottom of the screen shows what it hears. This ends once the work is done and nobody has spoken for several seconds, when you say “stop”, or when you press Esc.
 
 It does not listen while the screen is locked. Anyone near an unlocked Mac can say the phrase, just as they could use its keyboard.
+
+## If you choose Always on
+
+The microphone stays on, and there is no phrase to wait for: **everything** it hears is sent to Claude as text, including other people in the room, calls and the television. Claude is told that it may be overhearing, and to do nothing when what it hears is not meant for it, but it can still act on something that was not meant for it. Silence and noise without words are not sent. As with the phrase, it does not listen while the screen is locked.
 
 ## Something confidential
 

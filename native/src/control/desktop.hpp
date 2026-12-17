@@ -35,8 +35,9 @@ struct Screenshot {
 
 /// Captures one window, even if others cover it, or the whole display it is on. Zero Gravity's own overlays are
 /// never included.
+/// @param display  a CGDirectDisplayID to capture that whole display instead, or 0.
 /// @return an empty string, or what went wrong.
-std::string takeScreenshot(const Address& window, bool wholeDisplay, Screenshot& result);
+std::string takeScreenshot(const Address& window, bool wholeDisplay, Screenshot& result, uint32_t display = 0);
 
 /// Chooses a menu command by path, such as "File > Export as PDF…".
 std::string chooseMenu(id application, NSString* path, const std::function<void(CGPoint)>& onMenu);

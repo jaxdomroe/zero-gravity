@@ -247,7 +247,8 @@ void Target::present() {
     const size_t ours = displayAt(all, centre(current.frame));
     const Rect frame = toRect(current.frame);
     Rect place = frame;
-    if (all.size() > 1 && ours == theirs) place = centredIn(frame, all[theirs ? 0 : 1].usable);
+    if (stays_.count(current.window)) place = frame;
+    else if (all.size() > 1 && ours == theirs) place = centredIn(frame, all[theirs ? 0 : 1].usable);
     else if (ours == theirs) place = besideUser(frame, toRect(userFrame), pointer.x, all[ours].usable);
 
     putBack();
