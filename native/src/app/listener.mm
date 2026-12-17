@@ -103,6 +103,7 @@ void Listener::startOver(bool asleep) {
     transcriber_.reset();
     segmenter_.reset();
     gate_.reset();
+    pause_.reset();
     wokenAt_ = 0;
     asleep_ = asleep;
 }
@@ -164,6 +165,11 @@ void Listener::follow() {
         });
         return;
     }
+    // Before the instruction is cut, which takes a longer pause: the screen can be read in the meantime.
+    if (pause_.update(silence, !segmenter_.idle(text)))
+        onMain(^{
+            if (listening_) events_.paused();
+        });
     deliver(segmenter_.update(text, silence));
     if (!transcriber_.text().empty() && silence > kFreshStart && segmenter_.idle(text)) startOver(false);
     onMain(^{

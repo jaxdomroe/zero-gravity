@@ -6,6 +6,7 @@
 #include <string>
 
 #include "core/clause_segmenter.hpp"
+#include "core/pause_notice.hpp"
 #include "core/voice_gate.hpp"
 #include "speech/microphone.hpp"
 #include "speech/transcriber.hpp"
@@ -24,6 +25,8 @@ class Listener {
         std::function<void()> woke;
         std::function<void(std::string transcript, float level)> heard;
         std::function<void(Clause clause)> instruction;
+        /// The speaker has paused with words not handed over yet, so an instruction is probably about to follow.
+        std::function<void()> paused;
         std::function<void()> stopWord;
         std::function<void(NSString* problem)> failed;
         /// Everything said has been handed over. The microphone is closed, or waiting for the wake phrase again.
@@ -88,6 +91,7 @@ class Listener {
     // Speech queue only.
     bool asleep_ = false;
     VoiceGate gate_{Transcriber::kSampleRate};
+    PauseNotice pause_;
     size_t wokenAt_ = 0; ///< Where the wake phrase ends in the transcript. What comes before it is nobody's business.
 };
 

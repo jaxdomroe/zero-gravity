@@ -5,12 +5,21 @@
 #include <cmath>
 #include <thread>
 
+#include "core/scroll_settle.hpp"
+
 namespace zg {
 namespace {
 
 using Clock = std::chrono::steady_clock;
 
 void pause(int milliseconds) { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }
+
+/// Waits while `still` holds, for at most `limit`, checking every `interval` milliseconds. Goes by the clock rather
+/// than by counting checks, because each check asks the app something and can itself take a while.
+template <class Still> void waitWhile(std::chrono::milliseconds limit, int interval, Still still) {
+    const auto deadline = Clock::now() + limit;
+    while (Clock::now() < deadline && still()) pause(interval);
+}
 
 NSDictionary* failure(NSString* message) { return @{@"ok" : @NO, @"error" : message}; }
 NSDictionary* failure(const std::string& message) { return failure(@(message.c_str())); }
@@ -62,6 +71,9 @@ void Executor::stop() {
 }
 
 NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
+    // The agent leaves the screen out when another of Claude's actions follows at once. Reading-only commands
+    // exist to show it, so they always do.
+    wantsScreen_ = ![p[@"screen"] isEqual:@NO] || [method isEqualToString:@"screen"] || [method isEqualToString:@"begin"];
     if ([method isEqualToString:@"begin"]) return begin();
     if ([method isEqualToString:@"release"]) {
         target_.release();
@@ -140,7 +152,8 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
 
 NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     pause(60); // One or two frames for the app to react.
-    for (int waited = 0; waited < 5000 && !cancelled_() && accessibility_.loading(); waited += 40) pause(40);
+    waitWhile(std::chrono::milliseconds(5000), 40, [&] { return !cancelled_() && accessibility_.loading(); });
+    if (!wantsScreen_) return quietResult(extra);
     Screen screen = accessibility_.read();
     // A browser only starts describing its pages when first asked to, which takes a moment.
     const bool browser = isBrowser(text(screen.bundle)) && !screen.window.empty();
@@ -152,6 +165,18 @@ NSDictionary* Executor::screenAfter(NSDictionary* extra) {
     NSMutableDictionary* result = [@{
         @"ok" : @YES, @"app" : text(screen.app), @"bundle" : text(screen.bundle), @"url" : text(screen.url),
         @"behind" : @(!target_.inFront()), @"screen" : text(screen.describe())
+    } mutableCopy];
+    [result addEntriesFromDictionary:extra];
+    return result;
+}
+
+NSDictionary* Executor::quietResult(NSDictionary* extra) {
+    NSRunningApplication* app = target_.app();
+    // The safety checks need the page as well as the app: sending in a web chat is asked about, typing elsewhere not.
+    const std::string url = accessibility_.url();
+    NSMutableDictionary* result = [@{
+        @"ok" : @YES, @"app" : app.localizedName ?: @"", @"bundle" : app.bundleIdentifier ?: @"", @"url" : text(url),
+        @"behind" : @(!target_.inFront())
     } mutableCopy];
     [result addEntriesFromDictionary:extra];
     return result;
@@ -201,7 +226,7 @@ NSDictionary* Executor::openApp(NSString* name) {
 
 NSDictionary* Executor::openURL(NSString* address) {
     const pid_t front = frontmostApp().processIdentifier;
-    const std::string before = accessibility_.read().url;
+    const std::string before = accessibility_.url();
     NSRunningApplication* browser = isBrowser(target_.app().bundleIdentifier) ? target_.app() : frontmostApp();
     pid_t pid = 0;
     if (auto problem = zg::openURL(address, browser, pid); !problem.empty()) return failure(problem);
@@ -213,9 +238,11 @@ NSDictionary* Executor::openURL(NSString* address) {
     const auto deadline = Clock::now() + std::chrono::seconds(8);
     while (Clock::now() < deadline && !cancelled_()) {
         keepInFront(front);
-        const Screen screen = accessibility_.read();
-        if (!screen.url.empty() && screen.url != before && !screen.loading) break;
-        if (screen.url == before && !before.empty() && Clock::now() > deadline - std::chrono::seconds(6)) break;
+        const std::string url = accessibility_.url();
+        if (!url.empty() && url != before && !accessibility_.loading()) break;
+        if (url == before && !before.empty() && Clock::now() > deadline - std::chrono::seconds(6)) break;
+        // The address may open in a new tab, which a remembered page would hide.
+        if (url == before) accessibility_.forgetPage();
         pause(40);
     }
     return screenAfter();
@@ -327,11 +354,12 @@ NSDictionary* Executor::click(NSDictionary* p) {
     const pid_t front = frontmostApp().processIdentifier;
     const auto route = [p[@"use_real_pointer"] boolValue] ? input::Route::Pointer : input::Route::Direct;
     const auto button = [p[@"button"] isEqual:@"right"] ? input::Button::Right : input::Button::Left;
-    const std::string before = accessibility_.read().url;
+    const std::string before = accessibility_.url();
     const bool link = number && accessibility_.describe(number).role == "link";
     if (NSString* problem = pressAt(point, number, button, std::clamp([p[@"count"] intValue], 1, 3), route)) return failure(problem);
     if (link) // Give a navigation the chance to start, so the answer shows the new page.
-        for (int waited = 0; waited < 600 && !cancelled_() && !accessibility_.loading() && accessibility_.read().url == before; waited += 60) pause(30);
+        waitWhile(std::chrono::milliseconds(600), 30,
+                  [&] { return !cancelled_() && !accessibility_.loading() && accessibility_.url() == before; });
     NSDictionary* result = screenAfter();
     if (route == input::Route::Direct) keepInFront(front);
     return result;
@@ -366,7 +394,7 @@ NSDictionary* Executor::beginTyping(NSDictionary* p) {
         input::press(target_.address(), "delete");
         pause(20);
     }
-    typist_.begin(target_.address(), lineBreakFor(field, accessibility_.read().url));
+    typist_.begin(target_.address(), lineBreakFor(field, accessibility_.url()));
     cursor_.setMood(CursorOverlay::Mood::Typing);
     return @{@"ok" : @YES};
 }
@@ -377,8 +405,9 @@ NSDictionary* Executor::endTyping(NSDictionary* p) {
     if ([p[@"submit"] boolValue] && !cancelled_()) {
         pause(60);
         input::press(target_.address(), "enter");
-        const std::string before = accessibility_.read().url;
-        for (int waited = 0; waited < 500 && !cancelled_() && !accessibility_.loading() && accessibility_.read().url == before; waited += 60) pause(30);
+        const std::string before = accessibility_.url();
+        waitWhile(std::chrono::milliseconds(500), 30,
+                  [&] { return !cancelled_() && !accessibility_.loading() && accessibility_.url() == before; });
     }
     return screenAfter();
 }
@@ -404,16 +433,20 @@ NSDictionary* Executor::scroll(NSDictionary* p) {
     const double sign = [direction isEqual:@"up"] || [direction isEqual:@"left"] ? -1 : 1;
     const bool sideways = [direction isEqual:@"left"] || [direction isEqual:@"right"];
     const Address to = target_.address(accessibility_.element([p[@"id"] intValue]), point);
-    const std::string before = accessibility_.read().describe();
+    // Watching a few values rather than reading the whole window, which used to cost most of a scroll. Apps
+    // that will not say what is under a point still get the whole window compared, as before.
+    const id area = accessibility_.scrollArea(point);
+    const std::string first = accessibility_.scrollMark(point, area);
+    const bool cheap = !first.empty();
+    auto mark = [&] { return cheap ? accessibility_.scrollMark(point, area) : accessibility_.read().describe(); };
+    ScrollSettle settle(cheap ? first : mark());
     input::scroll(to, point, sideways ? sign * distance : 0, sideways ? 0 : sign * distance, seconds, cancelled_);
-    // Pages report their new position a little later than they show it.
-    std::string last = before;
-    for (int tries = 0; tries < 8 && !cancelled_(); ++tries) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(250);
+    while (Clock::now() < deadline && !cancelled_()) {
         pause(30);
-        const std::string now = accessibility_.read().describe();
-        if (now != before && now == last) break;
-        last = now;
+        if (settle.settled(mark())) break;
     }
+    // The one full read, of where the content came to rest.
     return screenAfter();
 }
 

@@ -34,7 +34,10 @@ class Executor {
 
   private:
     NSDictionary* perform(NSString* method, NSDictionary* parameters);
+    /// Waits for the app to react, then describes the window. Without the screen when the command was asked to
+    /// leave it out: then only the app and page it is on.
     NSDictionary* screenAfter(NSDictionary* extra = @{});
+    NSDictionary* quietResult(NSDictionary* extra);
 
     NSDictionary* begin();
     NSDictionary* openApp(NSString* name);
@@ -71,6 +74,7 @@ class Executor {
     Typist typist_;
     Screenshot screenshot_;
     bool presented_ = false; ///< Once per request: if the user then covers the window, that is their choice.
+    bool wantsScreen_ = true; ///< False when the running command was asked to answer without the screen.
     pid_t borrowedFrom_ = 0; ///< The app to bring back once the work is finished.
     std::chrono::steady_clock::time_point lastUsed_{};
     dispatch_queue_t queue_;

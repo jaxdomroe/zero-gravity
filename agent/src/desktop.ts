@@ -31,6 +31,12 @@ export class Desktop {
       this.last = result;
       this.lastAt = Date.now();
       this.memory.learn(result.screen);
+    } else if (result.ok && typeof result.bundle === "string") {
+      // An answer that left out the screen still says which app and page it is: the safety checks go by them.
+      // The old screen no longer shows what is there, so it is forgotten rather than kept.
+      const next: CommandResult = { ...this.last, ...result };
+      delete next.screen;
+      this.last = next;
     }
     if (typeof result["matches"] === "string") this.memory.learn(result["matches"]);
     resolve?.(result);
