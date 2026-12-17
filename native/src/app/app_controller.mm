@@ -91,6 +91,7 @@ struct AppController::Impl {
         .woke = [this] { wokeUp(); },
         .heard = [this](std::string transcript, float level) { heard(transcript, level); },
         .instruction = [this](Clause clause) { instruction(clause); },
+        .paused = [this] { speechPaused(); },
         .stopWord = [this] { stopEverything(); },
         .failed = [this](NSString* problem) { hud.problem(problem, nil, nullptr); },
         .ended = [this] { listeningEnded(); },
@@ -130,7 +131,12 @@ struct AppController::Impl {
         };
         talkKey.emplace(TalkKey::Events{
             .begin = [this] { listen(); },
-            .end = [this] { listener.stop(); },
+            .end = [this] {
+                // Letting go means the sentence is over. Say so first: the last words still take a moment to be
+                // transcribed, and the screen can be read meanwhile.
+                if (listener.listening()) speechPaused();
+                listener.stop();
+            },
             .abandon = [this] { listener.abandon(); },
         });
         for (NSDictionary* message in waiting) received(message);
@@ -230,6 +236,12 @@ struct AppController::Impl {
     void instruction(const Clause& clause) {
         trace(@">>> %s", clause.text.c_str());
         agent.send(@{@"type" : @"speech", @"text" : @(clause.text.c_str())});
+    }
+
+    /// Lets the agent read the screen while the instruction is still on its way, rather than after it arrives.
+    void speechPaused() {
+        trace(@"paused");
+        agent.send(@{@"type" : @"speech_paused"});
     }
 
     void stopEverything() {
