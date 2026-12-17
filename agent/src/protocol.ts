@@ -14,11 +14,14 @@ export type Incoming =
   /** A button was clicked in answer to `confirm`. */
   | { type: "answer"; id: number; allow: boolean }
   | { type: "sign_in" }
-  | { type: "check_account" };
+  | { type: "check_account" }
+  /** settings.json has changed. */
+  | { type: "settings" };
 
 /** To the app. */
 export type Outgoing =
-  | { type: "ready" }
+  /** `choices` is what the app offers in its settings, and what "Default" means. */
+  | { type: "ready"; choices: Choices }
   | { type: "account"; signedIn: boolean; plan: string }
   /** Carry out a command. They run one at a time, in the order sent. */
   | { type: "do"; id: number; method: string; parameters: Record<string, unknown> }
@@ -41,4 +44,10 @@ export interface CommandResult {
   user_app?: string;
   behind?: boolean;
   [extra: string]: unknown;
+}
+
+export interface Choices {
+  models: readonly { id: string; name: string }[];
+  efforts: readonly { id: string; name: string }[];
+  defaults: { model: string; effort: string };
 }

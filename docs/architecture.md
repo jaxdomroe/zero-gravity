@@ -46,12 +46,12 @@ Several of these use undocumented macOS functions. They are looked up at run tim
 
 ## Settings
 
-Optional, in `~/Library/Application Support/Zero Gravity/settings.json`. Restart the app after a change.
+Optional, in `~/Library/Application Support/Zero Gravity/settings.json`. The app's window and menu change most of them, and those changes take effect at once. After editing the file by hand, restart the app.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `model` | `"claude-sonnet-5-5"` | The Claude model |
-| `effort` | `"low"` | How much it may think: `"low"`, `"medium"` or `"high"`. Higher is slower |
+| `model` | `"claude-sonnet-5-5"` | The Claude model. The app offers the ones in `agent/src/settings.ts`, and any other name works too. Changing it starts a new conversation, which is told what happened in the old one |
+| `effort` | `"low"` | How much it may think: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Higher is slower. Models that do not support a level use the closest one they do |
 | `billing` | `"plan"` | `"plan"` uses the signed-in Claude plan. `"api"` uses the `ANTHROPIC_API_KEY` environment variable |
 | `wakePhrase` | `false` | Whether to listen for “Hey Zero Gravity”. Also a switch in the app's window, which needs no restart |
 

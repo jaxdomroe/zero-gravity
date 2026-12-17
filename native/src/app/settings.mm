@@ -24,10 +24,17 @@ bool wakePhrase() {
     return [value isKindOfClass:NSNumber.class] && [value boolValue];
 }
 
-NSString* setWakePhrase(bool on) {
+NSString* setWakePhrase(bool on) { return set(kWakePhrase, @(on)); }
+
+NSString* word(NSString* key) {
+    id value = load()[key];
+    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
+}
+
+NSString* set(NSString* key, id value) {
     NSMutableDictionary* settings = [load() mutableCopy];
     if (!settings) return @"This could not be saved, because settings.json contains a mistake. Correct or delete that file first.";
-    settings[kWakePhrase] = @(on);
+    settings[key] = value;
     NSError* error = nil;
     NSData* data = [NSJSONSerialization dataWithJSONObject:settings
                                                    options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes

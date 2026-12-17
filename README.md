@@ -33,6 +33,7 @@ That's all. Run the same step again at any time to update or repair it.
 | Stop everything | Say **“stop”** or press **Esc** |
 | Answer a question | Say **“yes”** or **“no”**, or click |
 | Change settings and permissions, or quit | Open Zero Gravity again from your Applications folder |
+| Choose the Claude model and how hard it thinks | **Model** and **Effort** in the same window, or in the menu bar icon's menu. **Default** shows what it uses if you don't choose |
 
 Some things to try:
 

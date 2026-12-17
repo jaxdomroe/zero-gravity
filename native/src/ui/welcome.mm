@@ -22,6 +22,15 @@
 }
 @end
 
+@interface ZGPopUp : NSPopUpButton
+@property(copy) void (^onPick)(NSString* value);
+@end
+@implementation ZGPopUp
+- (void)picked {
+    if (self.onPick) self.onPick(self.selectedItem.representedObject);
+}
+@end
+
 namespace zg {
 namespace {
 
@@ -73,9 +82,14 @@ struct Welcome::Impl {
         Option option;
         ZGSwitch* control;
     };
+    struct Chooser {
+        Pick pick;
+        ZGPopUp* control;
+    };
     NSWindow* window;
     std::vector<Row> rows;
     std::vector<Choice> choices;
+    std::vector<Chooser> choosers;
     NSTextField* footer;
     NSTimer* timer;
 
@@ -88,14 +102,41 @@ struct Welcome::Impl {
             row.tick.hidden = !done;
         }
         for (Choice& choice : choices) choice.control.state = choice.option.on() ? NSControlStateValueOn : NSControlStateValueOff;
+        for (Chooser& chooser : choosers) fill(chooser);
         footer.stringValue = all ? @"You’re all set. Hold the right Option key (⌥) and say “Open Safari and go to wikipedia.org”."
                                  : @"These permissions stay in your hands. You can change them any time in System Settings › Privacy & Security.";
         footer.textColor = all ? theme::accent() : NSColor.secondaryLabelColor;
         footer.font = [NSFont systemFontOfSize:13 weight:all ? NSFontWeightSemibold : NSFontWeightRegular];
     }
+
+    /// Lists the items, adding the current value if it is not one of them because it was typed into settings.json.
+    static void fill(Chooser& chooser) {
+        std::vector<Pick::Item> items = chooser.pick.items();
+        NSString* current = chooser.pick.current();
+        const bool listed = std::any_of(items.begin(), items.end(), [&](const Pick::Item& item) {
+            return item.value == current || [item.value isEqualToString:current];
+        });
+        if (!listed) items.push_back({current, current});
+        NSPopUpButton* popUp = chooser.control;
+        bool same = popUp.numberOfItems == static_cast<NSInteger>(items.size());
+        for (size_t i = 0; same && i < items.size(); ++i) {
+            NSMenuItem* shown = [popUp itemAtIndex:static_cast<NSInteger>(i)];
+            same = [shown.title isEqualToString:items[i].label] && (shown.representedObject == items[i].value || [shown.representedObject isEqual:items[i].value]);
+        }
+        if (!same) {
+            [popUp removeAllItems];
+            for (const Pick::Item& item : items) {
+                NSMenuItem* entry = [[NSMenuItem alloc] initWithTitle:item.label action:nil keyEquivalent:@""];
+                entry.representedObject = item.value;
+                [popUp.menu addItem:entry];
+            }
+        }
+        for (NSMenuItem* entry in popUp.itemArray)
+            if (entry.representedObject == current || [entry.representedObject isEqual:current]) [popUp selectItem:entry];
+    }
 };
 
-Welcome::Welcome(std::vector<Step> steps, std::vector<Option> options) : impl_(std::make_unique<Impl>()) {
+Welcome::Welcome(std::vector<Step> steps, std::vector<Option> options, std::vector<Pick> picks) : impl_(std::make_unique<Impl>()) {
     Impl* impl = impl_.get();
     NSStackView* page = [NSStackView new];
     page.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -128,7 +169,7 @@ Welcome::Welcome(std::vector<Step> steps, std::vector<Option> options) : impl_(s
         [page addArrangedSubview:makeRow(row.step.symbol, row.step.title, row.step.why, @[ row.button, row.tick ])];
         impl->rows.push_back(std::move(row));
     }
-    if (!options.empty()) {
+    if (!options.empty() || !picks.empty()) {
         NSBox* divider = [NSBox new];
         divider.boxType = NSBoxSeparator;
         [divider.widthAnchor constraintEqualToConstant:kWidth - 68].active = YES;
@@ -143,6 +184,16 @@ Welcome::Welcome(std::vector<Step> steps, std::vector<Option> options) : impl_(s
         control.onFlip = ^(bool on) { change(on); };
         [page addArrangedSubview:makeRow(option.symbol, option.title, option.why, @[ control ])];
         impl->choices.push_back({std::move(option), control});
+    }
+    for (Pick& pick : picks) {
+        ZGPopUp* control = [[ZGPopUp alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        control.target = control;
+        control.action = @selector(picked);
+        control.accessibilityLabel = pick.title;
+        auto change = pick.change;
+        control.onPick = ^(NSString* value) { change(value); };
+        [page addArrangedSubview:makeRow(pick.symbol, pick.title, pick.why, @[ control ])];
+        impl->choosers.push_back({std::move(pick), control});
     }
     impl->footer = text(@"", [NSFont systemFontOfSize:13], NSColor.secondaryLabelColor);
     [impl->footer.widthAnchor constraintEqualToConstant:380].active = YES;
