@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (2026-12-17)
 
 - Choose how it listens: push to talk, “Hey Zero Gravity”, or always on
 - Switch between manual and automatic mode with right ⌘ + right ⌥. Automatic stops asking before sending, deleting and installing, but still asks before spending money or deleting for good
