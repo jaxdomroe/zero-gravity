@@ -29,9 +29,10 @@ That's all. Run the same step again at any time to update or repair it.
 | --- | --- |
 | Talk | Hold the **right Option key (⌥)** and speak |
 | Talk with your hands free | Tap the right Option key **twice**. Tap it once more to finish |
+| Talk without touching anything | Say **“Hey Zero Gravity”** and go on speaking. [Switch this on first](#hey-zero-gravity) |
 | Stop everything | Say **“stop”** or press **Esc** |
 | Answer a question | Say **“yes”** or **“no”**, or click |
-| Change permissions or quit | Open Zero Gravity again from your Applications folder |
+| Change settings and permissions, or quit | Open Zero Gravity again from your Applications folder |
 
 Some things to try:
 
@@ -42,9 +43,15 @@ Some things to try:
 
 It asks before it presses anything that spends money or deletes something for good. It also asks before it sends, deletes or installs something that you did not ask for yourself. It recognises these by what the button says, so an oddly named one can slip through, and it can make other mistakes too. Keep an eye on it when something matters.
 
+### Hey Zero Gravity
+
+This is off at first, because it keeps the microphone on. To switch it on, open Zero Gravity again from your Applications folder, or choose **Listen for “Hey Zero Gravity”** from its menu bar icon. Switch it off in the same place.
+
+Then say “Hey Zero Gravity, open Notes”, with or without a pause in between. It keeps listening while it works, so you can add to what you said. It goes back to waiting once it is done and nobody has spoken for several seconds, or when you say “stop”.
+
 ## Your privacy
 
-Your voice is turned into text on your Mac, and the recording is never sent or saved. What you said, and what the app it is working in shows, is sent to Claude, because that is how Claude knows what to do. Zero Gravity does not save conversations. [Read exactly what goes where.](docs/privacy.md)
+Your voice is turned into text on your Mac, and the recording is never sent or saved. If it waits for “Hey Zero Gravity”, what it hears before that is thrown away on your Mac at once. What you said, and what the app it is working in shows, is sent to Claude, because that is how Claude knows what to do. Zero Gravity does not save conversations. [Read exactly what goes where.](docs/privacy.md)
 
 ## If something is wrong
 

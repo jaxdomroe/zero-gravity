@@ -6,6 +6,8 @@ import { LiveTyping } from "./live-typing.ts";
 import { isTerminal } from "./policy.ts";
 import type { CommandResult, Incoming, Outgoing } from "./protocol.ts";
 import { reflexFor } from "./reflexes.ts";
+import { Replies } from "./replies.ts";
+import { ScreenReads } from "./screen-reads.ts";
 import { loadSettings } from "./settings.ts";
 import { Toolbox } from "./tools.ts";
 
@@ -23,7 +25,8 @@ export class Conductor {
   readonly #confirmations: Confirmations;
   readonly #typing: LiveTyping;
   readonly #tools: Toolbox;
-  readonly #batches = new Map<string, number>();
+  readonly #replies = new Replies();
+  readonly #screens: ScreenReads;
 
   #claude: Claude | undefined;
   #apps: string[] = [];
@@ -46,6 +49,7 @@ export class Conductor {
   constructor(send: (message: Outgoing) => void) {
     this.#send = send;
     this.#desktop = new Desktop(send);
+    this.#screens = new ScreenReads(() => this.#desktop.run("begin"));
     this.#confirmations = new Confirmations(send);
     this.#typing = new LiveTyping(
       this.#desktop,
@@ -58,7 +62,8 @@ export class Conductor {
       typing: this.#typing,
       spoken: () => this.#spoken.join(". "),
       acting: (label) => this.#send({ type: "status", state: "acting", label }),
-      batchOf: (callId) => this.#batches.get(callId) ?? -1,
+      batchOf: (callId) => this.#replies.batchOf(callId),
+      followed: (callId) => this.#replies.followed(callId),
     });
   }
 
@@ -76,6 +81,10 @@ export class Conductor {
         this.#listening = message.on;
         if (message.on) this.#getReady();
         else this.#settle();
+        return;
+      case "speech_paused":
+        // While Claude works, its own actions keep the screen up to date.
+        if (!this.#busy) this.#screens.paused();
         return;
       case "speech":
         this.#hearing = this.#hearing.then(() => this.#hear(message.text)).catch((error: unknown) => this.#problem(error));
@@ -114,10 +123,11 @@ export class Conductor {
     this.#contextTokens = 0;
     this.#claude = new Claude(this.#settings, this.#tools.serve(), {
       toolOpened: (callId, name, batch, earlier) => {
-        this.#batches.set(callId, batch);
+        this.#replies.opened(callId, batch);
         if (name === "type_text") this.#typing.open(callId, earlier);
       },
       toolInput: (callId, fragment) => this.#typing.feed(callId, fragment),
+      toolClosed: (callId) => this.#replies.closed(callId),
       finished: (reply, contextTokens) => this.#finished(reply, contextTokens),
       failed: (kind, text) => {
         if (kind === "signed_out") this.#send({ type: "account", signedIn: false, plan: "" });
@@ -141,7 +151,7 @@ export class Conductor {
       this.#recap = "";
       this.#connect();
     }
-    void this.#desktop.run("begin");
+    void this.#screens.start();
   }
 
   async #hear(speech: string): Promise<void> {
@@ -172,8 +182,7 @@ export class Conductor {
     this.#send({ type: "status", state: "thinking", label: "" });
     let message = speech;
     if (idle) {
-      let now = this.#desktop.last;
-      if (!now.screen || Date.now() - this.#desktop.lastAt > 1500) now = await this.#desktop.run("begin");
+      const now = await this.#screens.forRequest(this.#desktop.last, this.#desktop.lastAt);
       message += this.#situation(now);
     }
     this.#history.push({ request: speech, reply: "" });
@@ -207,7 +216,7 @@ export class Conductor {
       const recent = this.#history.slice(-REMEMBERED_REQUESTS);
       this.#history = recent;
       this.#recap = recent.map(({ request, reply: answer }) => `“${request}”${answer ? ` → ${answer}` : ""}`).join("; ");
-      this.#batches.clear();
+      this.#replies.clear();
       this.#connect();
     }
   }

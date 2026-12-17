@@ -1,9 +1,15 @@
 #include "speech/microphone.hpp"
 
 #import <CoreAudio/CoreAudio.h>
+#import <QuartzCore/QuartzCore.h>
+
+#include <atomic>
 
 namespace zg {
 namespace {
+
+/// An open microphone delivers audio all the time, even in a silent room. Without any for this long, it is stuck.
+constexpr CFTimeInterval kStuck = 3;
 
 AudioDeviceID currentInput() {
     AudioObjectPropertyAddress address{kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
@@ -44,6 +50,7 @@ struct Microphone::Impl {
     id observer;
     AudioDeviceID device = kAudioObjectUnknown;
     bool running = false;
+    std::atomic<CFTimeInterval> lastAudio = 0;
 
     /// Sets everything up without switching the microphone on, so that the first word is not lost to it later.
     NSString* open() {
@@ -59,12 +66,16 @@ struct Microphone::Impl {
         [input installTapOnBus:0
                     bufferSize:static_cast<AVAudioFrameCount>(format.sampleRate * 0.04)
                         format:format
-                         block:^(AVAudioPCMBuffer* buffer, AVAudioTime*) { handler(convert(converter, buffer)); }];
+                         block:^(AVAudioPCMBuffer* buffer, AVAudioTime*) {
+                             lastAudio = CACurrentMediaTime();
+                             handler(convert(converter, buffer));
+                         }];
         [engine prepare];
         return nil;
     }
 
     NSString* run() {
+        lastAudio = CACurrentMediaTime();
         NSString* problem = engine && device == currentInput() ? nil : open();
         if (problem) return problem;
         NSError* error = nil;
@@ -119,6 +130,13 @@ void Microphone::stop() {
     impl_->running = false;
     impl_->close();
     prepare();
+}
+
+void Microphone::check() {
+    if (!impl_->running) return;
+    if (impl_->engine && impl_->device == currentInput() && CACurrentMediaTime() - impl_->lastAudio < kStuck) return;
+    impl_->close();
+    impl_->run();
 }
 
 std::vector<float> readAudioFile(NSString* path) {

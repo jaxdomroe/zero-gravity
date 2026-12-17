@@ -27,8 +27,14 @@ TEST(cursor_glides_instead_of_snapping) {
 }
 
 TEST(cursor_is_quick) {
-    CHECK(zg::CursorMotion({0, 0}, {3000, 2000}).duration() <= 0.42);
+    CHECK(zg::CursorMotion({0, 0}, {3000, 2000}).duration() <= 0.28);
     CHECK(zg::CursorMotion({5, 5}, {5, 5}).duration() == 0);
+}
+
+TEST(cursor_is_still_easy_to_follow) {
+    // Even a short hop lasts long enough to be seen moving rather than jumping.
+    CHECK(zg::CursorMotion({0, 0}, {8, 0}).duration() >= 0.1);
+    CHECK(zg::CursorMotion({0, 0}, {400, 300}).duration() >= 0.2);
 }
 
 TEST(typing_is_smooth_and_fast) {

@@ -27,7 +27,7 @@ check "Claude can be reached" 'curl --silent --max-time 10 --output /dev/null ht
 check "Signed in" '"$CLAUDE" auth status | grep -q "\"loggedIn\": *true"' "Open Zero Gravity again from your Applications folder and click “Sign In…”."
 
 step "Permissions"
-note "Open Zero Gravity again from your Applications folder. Every row in its window should have a green tick."
+note "Open Zero Gravity again from your Applications folder. Every permission in its window should have a green tick."
 note "If one is switched on in System Settings but has no tick, remove Zero Gravity from that list with “−” and allow it again."
 
 LOG="$HOME/Library/Logs/Zero Gravity.log"
