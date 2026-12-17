@@ -5,6 +5,8 @@ export type Incoming =
   | { type: "listening"; on: boolean }
   /** One instruction cut out of live speech, sent while the user may still be talking. */
   | { type: "speech"; text: string }
+  /** The user has stopped talking for a moment, so an instruction is probably about to arrive. */
+  | { type: "speech_paused" }
   /** The user wants everything to stop. The app has already halted the cursor and keyboard by itself. */
   | { type: "stop" }
   /** The outcome of a `do` command. */
