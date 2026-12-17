@@ -33,6 +33,8 @@ const Settings = z.object({
   effort: z.enum(effortIds).default(DEFAULTS.effort),
   /** "plan" uses the Claude subscription signed in to on this Mac. "api" uses ANTHROPIC_API_KEY instead. */
   billing: z.enum(["plan", "api"]).default("plan"),
+  /** "manual" asks before sending, deleting, installing and the like. "automatic" only asks before spending money and deleting for good. */
+  mode: z.enum(["manual", "automatic"]).default("manual"),
 });
 export type Settings = z.infer<typeof Settings>;
 

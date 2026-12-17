@@ -7,7 +7,8 @@ namespace {
 
 constexpr double kTap = 0.3;       ///< Shorter presses are taps.
 constexpr double kDoubleTap = 0.4; ///< Longest time between two of them.
-constexpr NSUInteger kRightOptionBit = 0x40; ///< NX_DEVICERALTKEYMASK
+constexpr NSUInteger kRightOptionBit = 0x40;  ///< NX_DEVICERALTKEYMASK
+constexpr NSUInteger kRightCommandBit = 0x10; ///< NX_DEVICERCMDKEYMASK
 
 } // namespace
 
@@ -34,6 +35,16 @@ void TalkKey::changed(NSEvent* event) {
     const bool pressed = event.modifierFlags & kRightOptionBit;
     if (pressed == down_) return;
     down_ = pressed;
+    if (pressed && (event.modifierFlags & kRightCommandBit)) {
+        switching_ = true;
+        tappedAt_ = 0; // Not the first of two taps.
+        events_.switchMode();
+        return;
+    }
+    if (switching_) {
+        switching_ = false;
+        return;
+    }
     const double now = CACurrentMediaTime();
     if (pressed) {
         if (handsFree_) {
@@ -60,7 +71,7 @@ void TalkKey::changed(NSEvent* event) {
 }
 
 void TalkKey::otherKey() {
-    if (!down_ || handsFree_) return;
+    if (!down_ || handsFree_ || switching_) return;
     down_ = false;
     events_.abandon();
 }

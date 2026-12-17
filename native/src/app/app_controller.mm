@@ -139,6 +139,7 @@ struct AppController::Impl {
                 listener.stop();
             },
             .abandon = [this] { listener.abandon(); },
+            .switchMode = [this] { setAutomatic(!settings::automatic()); },
         });
         for (NSDictionary* message in waiting) received(message);
         [waiting removeAllObjects];
@@ -208,6 +209,17 @@ struct AppController::Impl {
         }
         parent.submenu = submenu;
         return parent;
+    }
+
+    void setAutomatic(bool on) {
+        if (NSString* problem = settings::setAutomatic(on)) {
+            hud.problem(problem, nil, nullptr);
+            return;
+        }
+        agent.send(@{@"type" : @"settings"});
+        hud.say(on ? @"Automatic mode. It no longer asks before sending, deleting or installing. It still asks before spending money or deleting for good."
+                   : @"Manual mode. It asks before sending, deleting or installing anything you didn't ask for yourself.");
+        welcome->refresh();
     }
 
     void wokeUp() {
@@ -374,6 +386,15 @@ struct AppController::Impl {
         wake.state = wakePhrase ? NSControlStateValueOn : NSControlStateValueOff;
         [menu addItem:wake];
         [menu addItem:NSMenuItem.separatorItem];
+        const bool automatic = settings::automatic();
+        ZGMenuItem* manual = item(@"Manual: Asks Before Sending or Deleting", ^{ setAutomatic(false); });
+        manual.state = automatic ? NSControlStateValueOff : NSControlStateValueOn;
+        [menu addItem:manual];
+        ZGMenuItem* automaticItem = item(@"Automatic: Asks Only Before Paying or Erasing", ^{ setAutomatic(true); });
+        automaticItem.state = automatic ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:automaticItem];
+        [menu addItem:item(@"Hold right ⌘ and tap right ⌥ to switch", nil)];
+        [menu addItem:NSMenuItem.separatorItem];
         [menu addItem:chooserMenu(@"Model", @"model")];
         [menu addItem:chooserMenu(@"Effort", @"effort")];
         [menu addItem:NSMenuItem.separatorItem];
@@ -426,6 +447,11 @@ struct AppController::Impl {
                                  [this, key](NSString* value) { choose(key, value); }};
         };
         std::vector<Welcome::Pick> picks{
+            {@"checkmark.shield", @"Mode",
+             @"Manual asks before sending, deleting or installing anything you didn’t ask for. Automatic only asks before spending money or "
+             @"deleting for good. Hold the right ⌘ key and tap the right ⌥ key to switch.",
+             [] { return std::vector<Welcome::Pick::Item>{{nil, @"Manual"}, {@"automatic", @"Automatic"}}; },
+             [] { return settings::automatic() ? @"automatic" : nil; }, [this](NSString* value) { setAutomatic(value != nil); }},
             pick(@"model", @"cpu", @"Model", @"Which Claude model decides what to do. Larger models are slower and use more of your plan."),
             pick(@"effort", @"gauge.with.dots.needle.33percent", @"Effort",
                  @"How long Claude may think before it acts. Higher is slower, and only worth it for hard requests."),

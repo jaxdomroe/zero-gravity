@@ -26,6 +26,10 @@ bool wakePhrase() {
 
 NSString* setWakePhrase(bool on) { return set(kWakePhrase, @(on)); }
 
+bool automatic() { return [word(@"mode") isEqualToString:@"automatic"]; }
+
+NSString* setAutomatic(bool on) { return set(@"mode", on ? @"automatic" : nil); }
+
 NSString* word(NSString* key) {
     id value = load()[key];
     return [value isKindOfClass:NSString.class] && [value length] ? value : nil;

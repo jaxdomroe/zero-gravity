@@ -38,7 +38,7 @@ Several of these use undocumented macOS functions. They are looked up at run tim
 
 ## Safety
 
-- `agent/src/policy.ts` checks each click, menu choice, key press and command before it happens. It goes by the label on screen, not by what Claude says it is clicking. Spending money and deleting for good always need a yes. Sending, deleting, installing and giving permissions need one unless the user asked for that in their own words.
+- `agent/src/policy.ts` checks each click, menu choice, key press and command before it happens. It goes by the label on screen, not by what Claude says it is clicking. Spending money and deleting for good always need a yes. Sending, deleting, installing and giving permissions need one unless the user asked for that in their own words, or the app is in automatic mode. Shell commands that only look at things need none; in automatic mode, others need one only if they can delete or send something away.
 - The window in question is brought into view before the question appears. No answer means no.
 - Shell commands run without a question only if they are on a short list of commands that just look at things.
 - Claude has no tools except those in `tools.ts`, and does not load the user's Claude Code plugins, hooks or connectors.
@@ -53,6 +53,7 @@ Optional, in `~/Library/Application Support/Zero Gravity/settings.json`. The app
 | `model` | `"claude-sonnet-5-5"` | The Claude model. The app offers the ones in `agent/src/settings.ts`, and any other name works too. Changing it starts a new conversation, which is told what happened in the old one |
 | `effort` | `"low"` | How much it may think: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Higher is slower. Models that do not support a level use the closest one they do |
 | `billing` | `"plan"` | `"plan"` uses the signed-in Claude plan. `"api"` uses the `ANTHROPIC_API_KEY` environment variable |
+| `mode` | `"manual"` | `"automatic"` only asks before spending money, deleting for good and commands that can do either. Right ⌘ + right ⌥ switches it |
 | `wakePhrase` | `false` | Whether to listen for “Hey Zero Gravity”. Also a switch in the app's window, which needs no restart |
 
 Apps opened from Finder do not see variables set in a shell. For `"api"`, run `launchctl setenv ANTHROPIC_API_KEY …` first, or start the app from a terminal.

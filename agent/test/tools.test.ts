@@ -10,7 +10,7 @@ import { Toolbox } from "../src/tools.ts";
 const SCREEN = 'App: Notes\n[1] button "New"\n[2] button "Share"';
 
 /** A toolbox on a fake Mac that records each command and answers as `answer` says. */
-function setUp(answer: (method: string, parameters: Record<string, unknown>) => CommandResult) {
+function setUp(answer: (method: string, parameters: Record<string, unknown>) => CommandResult, { automatic = false, allow = false } = {}) {
   const commands: { method: string; parameters: Record<string, unknown> }[] = [];
   const desktop: Desktop = new Desktop((message) => {
     if (message.type !== "do") return;
@@ -19,11 +19,18 @@ function setUp(answer: (method: string, parameters: Record<string, unknown>) => 
     setImmediate(() => desktop.receive(message.id, result));
   });
   const replies = new Replies();
+  const questions: string[] = [];
+  const confirmations: Confirmations = new Confirmations((message) => {
+    if (message.type !== "confirm") return;
+    questions.push(message.title);
+    setImmediate(() => confirmations.answer(message.id, allow));
+  });
   const toolbox = new Toolbox({
     desktop,
-    confirmations: new Confirmations(() => {}),
+    confirmations,
     typing: new LiveTyping(desktop, () => true),
     spoken: () => "",
+    automatic: () => automatic,
     acting: () => {},
     batchOf: (callId) => replies.batchOf(callId),
     followed: (callId) => replies.followed(callId),
@@ -43,7 +50,7 @@ function setUp(answer: (method: string, parameters: Record<string, unknown>) => 
       }),
     );
   };
-  return { commands, reply };
+  return { commands, reply, questions };
 }
 
 const textOf = (result: { content: unknown[] }) =>
@@ -100,4 +107,26 @@ test("a failure in a reply that left nothing out reads nothing more", async () =
   const [only] = await reply(1, ["a", "scroll", { direction: "down", amount: "page" }]);
   assert.deepEqual(commands.map(({ method }) => method), ["scroll"]);
   assert.equal(textOf(only!), "No window.");
+});
+
+test("manual mode asks before sending", async () => {
+  const { commands, reply, questions } = setUp(fine);
+  const [result] = await reply(1, ["a", "click", { target: "Send" }]);
+  assert.deepEqual(questions, ["Send this?"]);
+  assert.equal(result!.isError, true);
+  assert.ok(!commands.some(({ method }) => method === "click"));
+});
+
+test("automatic mode sends without asking", async () => {
+  const { commands, reply, questions } = setUp(fine, { automatic: true });
+  await reply(1, ["a", "click", { target: "Send" }]);
+  assert.deepEqual(questions, []);
+  assert.ok(commands.some(({ method }) => method === "click"));
+});
+
+test("automatic mode still asks before spending money", async () => {
+  const { commands, reply, questions } = setUp(fine, { automatic: true, allow: true });
+  await reply(1, ["a", "click", { target: "Buy now" }]);
+  assert.deepEqual(questions, ["Spend money?"]);
+  assert.ok(commands.some(({ method }) => method === "click"));
 });
