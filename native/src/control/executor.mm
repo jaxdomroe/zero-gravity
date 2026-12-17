@@ -5,6 +5,7 @@
 #include <cmath>
 #include <thread>
 
+#include "control/displays.hpp"
 #include "core/scroll_settle.hpp"
 
 namespace zg {
@@ -116,7 +117,11 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
         keepInFront(before);
         return check(problem);
     }
-    if ([method isEqualToString:@"window"]) return window(p[@"action"]);
+    if ([method isEqualToString:@"window"]) return window(p[@"action"], p[@"display"]);
+    if ([method isEqualToString:@"displays"]) {
+        const Address mine = target_.chosen() ? target_.address() : Address{};
+        return @{@"ok" : @YES, @"displays" : text(describeDisplays(currentDisplays(frontmostApp().processIdentifier, mine)))};
+    }
     if ([method isEqualToString:@"wait_for"]) return waitFor(p);
     if ([method isEqualToString:@"find"]) {
         NSMutableArray* lines = [NSMutableArray array];
@@ -140,7 +145,14 @@ NSDictionary* Executor::perform(NSString* method, NSDictionary* p) {
     if ([method isEqualToString:@"clipboard"])
         return @{@"ok" : @YES, @"text" : [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @""};
     if ([method isEqualToString:@"screenshot"]) {
-        if (auto problem = takeScreenshot(target_.address(), [p[@"whole_screen"] boolValue], screenshot_); !problem.empty()) return failure(problem);
+        uint32_t display = 0;
+        if (NSNumber* number = p[@"display"]) {
+            const std::vector<DisplayFacts> all = currentDisplays();
+            const long index = number.longValue - 1;
+            if (index < 0 || index >= static_cast<long>(all.size())) return failure([NSString stringWithFormat:@"There is no display %@.", number]);
+            display = all[static_cast<size_t>(index)].id;
+        }
+        if (auto problem = takeScreenshot(target_.address(), [p[@"whole_screen"] boolValue], screenshot_, display); !problem.empty()) return failure(problem);
         return @{
             @"ok" : @YES, @"image" : [screenshot_.jpeg base64EncodedStringWithOptions:0],
             @"width" : @(screenshot_.width), @"height" : @(screenshot_.height)
@@ -497,7 +509,7 @@ NSDictionary* Executor::copy(NSDictionary* p) {
     return @{@"ok" : @YES, @"copied" : content};
 }
 
-NSDictionary* Executor::window(NSString* action) {
+NSDictionary* Executor::window(NSString* action, NSNumber* display) {
     if ([action isEqualToString:@"bring_to_front"]) {
         bringToFront(target_.pid());
         pause(150);
@@ -507,14 +519,25 @@ NSDictionary* Executor::window(NSString* action) {
     if (!window) return failure(@"This app has no window.");
     __block NSRect area;
     const CGRect frame = axFrame(window);
-    dispatch_sync(dispatch_get_main_queue(), ^{
-        NSScreen* screen = NSScreen.screens.firstObject;
-        const CGFloat height = screen.frame.size.height;
-        for (NSScreen* candidate in NSScreen.screens)
-            if (NSPointInRect(NSMakePoint(CGRectGetMidX(frame), height - CGRectGetMidY(frame)), candidate.frame)) screen = candidate;
-        const NSRect usable = screen.visibleFrame;
-        area = NSMakeRect(usable.origin.x, height - NSMaxY(usable), usable.size.width, usable.size.height);
-    });
+    if (display) {
+        const std::vector<DisplayFacts> all = currentDisplays();
+        const long index = display.longValue - 1;
+        if (index < 0 || index >= static_cast<long>(all.size()))
+            return failure([NSString stringWithFormat:@"There is no display %@. There %@ %zu.", display, all.size() == 1 ? @"is" : @"are", all.size()]);
+        const Rect& usable = all[static_cast<size_t>(index)].usable;
+        area = NSMakeRect(usable.left, usable.top, usable.right - usable.left, usable.bottom - usable.top);
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), ^{
+            NSScreen* screen = NSScreen.screens.firstObject;
+            const CGFloat height = screen.frame.size.height;
+            for (NSScreen* candidate in NSScreen.screens)
+                if (NSPointInRect(NSMakePoint(CGRectGetMidX(frame), height - CGRectGetMidY(frame)), candidate.frame)) screen = candidate;
+            const NSRect usable = screen.visibleFrame;
+            area = NSMakeRect(usable.origin.x, height - NSMaxY(usable), usable.size.width, usable.size.height);
+        });
+    }
+    // Where the user had it put is where it stays, rather than being moved out of their way later.
+    target_.stay(windowNumber(window));
     auto place = [&](CGRect target) {
         id position = CFBridgingRelease(AXValueCreate(kAXValueTypeCGPoint, &target.origin));
         id size = CFBridgingRelease(AXValueCreate(kAXValueTypeCGSize, &target.size));
@@ -523,13 +546,26 @@ NSDictionary* Executor::window(NSString* action) {
         axSet(window, @"AXPosition", position);
         return axSet(window, @"AXSize", size);
     };
-    const CGFloat half = std::floor(area.size.width / 2);
+    const CGFloat half = std::floor(area.size.width / 2), halfHeight = std::floor(area.size.height / 2);
+    // Keeps its size if it fits.
+    const CGSize kept = CGSizeMake(std::min(frame.size.width, area.size.width), std::min(frame.size.height, area.size.height));
+    const CGRect centred = CGRectMake(std::floor(NSMidX(area) - kept.width / 2), std::floor(NSMidY(area) - kept.height / 2), kept.width, kept.height);
     bool done = false;
     if ([action isEqualToString:@"minimize"]) done = axSet(window, @"AXMinimized", @YES);
-    else if ([action isEqualToString:@"fullscreen"]) done = axSet(window, @"AXFullScreen", @(![axValue(window, @"AXFullScreen") boolValue]));
-    else if ([action isEqualToString:@"maximize"]) done = place(area);
+    else if ([action isEqualToString:@"fullscreen"]) {
+        const bool full = [axValue(window, @"AXFullScreen") boolValue];
+        if (display && !full) {
+            place(centred); // A window goes full screen on the display it is on.
+            pause(150);
+        }
+        done = axSet(window, @"AXFullScreen", @(!full));
+    } else if ([action isEqualToString:@"maximize"]) done = place(area);
+    else if ([action isEqualToString:@"center"]) done = place(centred);
     else if ([action isEqualToString:@"left"]) done = place(CGRectMake(area.origin.x, area.origin.y, half, area.size.height));
-    else if ([action isEqualToString:@"right"]) done = place(CGRectMake(area.origin.x + half, area.origin.y, half, area.size.height));
+    else if ([action isEqualToString:@"right"]) done = place(CGRectMake(area.origin.x + half, area.origin.y, area.size.width - half, area.size.height));
+    else if ([action isEqualToString:@"top"]) done = place(CGRectMake(area.origin.x, area.origin.y, area.size.width, halfHeight));
+    else if ([action isEqualToString:@"bottom"])
+        done = place(CGRectMake(area.origin.x, area.origin.y + halfHeight, area.size.width, area.size.height - halfHeight));
     else if ([action isEqualToString:@"close"]) done = axPerform(axValue(window, @"AXCloseButton"), @"AXPress");
     else return failure([@"Unknown window action: " stringByAppendingString:action]);
     return done ? screenAfter() : failure(@"This window does not allow that.");

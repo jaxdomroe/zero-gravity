@@ -453,8 +453,8 @@ struct AppController::Impl {
         };
         std::vector<Welcome::Pick> picks{
             {@"waveform", @"Listening",
-             @"Push to talk: only while you hold the right ⌥ key. “Hey Zero Gravity”: also when you say that first; nothing said before it "
-             @"leaves this Mac. Always on: everything it hears is sent to Claude as text, including what you say to other people.",
+             @"Push to talk: hold the right ⌥ key. “Hey Zero Gravity”: also when you say that first. Always on: everything it hears "
+             @"goes to Claude as text, even talk with other people.",
              [] {
                  return std::vector<Welcome::Pick::Item>{{nil, @"Push to talk"}, {@"wake_phrase", @"“Hey Zero Gravity”"}, {@"always_on", @"Always on"}};
              },

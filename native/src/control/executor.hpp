@@ -49,7 +49,8 @@ class Executor {
     NSDictionary* scroll(NSDictionary* parameters);
     NSDictionary* drag(NSDictionary* parameters);
     NSDictionary* copy(NSDictionary* parameters);
-    NSDictionary* window(NSString* action);
+    /// @param display  number from the `displays` command to move the window to, or nil for the one it is on.
+    NSDictionary* window(NSString* action, NSNumber* display);
     NSDictionary* waitFor(NSDictionary* parameters);
 
     /// Works out where `id` or `x`/`y` (screenshot pixels) is, scrolling it into view if necessary.

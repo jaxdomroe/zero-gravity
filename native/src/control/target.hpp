@@ -4,6 +4,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 
 #include <optional>
+#include <set>
 #include <string>
 
 namespace zg {
@@ -54,12 +55,16 @@ class Target {
     /// Undoes everything `engage` did. Leaves the app alone if the user has switched to it in the meantime.
     void release();
 
+    /// The user had this window put where it is, so `present` leaves it there from now on.
+    void stay(CGWindowID window) { stays_.insert(window); }
+
   private:
     bool uncover(const Address& address);
     void putBack();
 
     pid_t pid_ = 0;
     Address engaged_;
+    std::set<CGWindowID> stays_;
 
     struct Moved {
         id window;
