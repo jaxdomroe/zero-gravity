@@ -34,7 +34,7 @@
 namespace zg {
 namespace {
 
-constexpr CGFloat kWidth = 560;
+constexpr CGFloat kWidth = 630; ///< Leaves room for “Default (Sonnet 5.5)” beside the explanations.
 
 NSTextField* text(NSString* string, NSFont* font, NSColor* color) {
     NSTextField* label = [NSTextField wrappingLabelWithString:string];
