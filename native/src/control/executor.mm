@@ -5,6 +5,8 @@
 #include <cmath>
 #include <thread>
 
+#include "core/scroll_settle.hpp"
+
 namespace zg {
 namespace {
 
@@ -415,16 +417,20 @@ NSDictionary* Executor::scroll(NSDictionary* p) {
     const double sign = [direction isEqual:@"up"] || [direction isEqual:@"left"] ? -1 : 1;
     const bool sideways = [direction isEqual:@"left"] || [direction isEqual:@"right"];
     const Address to = target_.address(accessibility_.element([p[@"id"] intValue]), point);
-    const std::string before = accessibility_.read().describe();
+    // Watching a few values rather than reading the whole window, which used to cost most of a scroll. Apps
+    // that will not say what is under a point still get the whole window compared, as before.
+    const id area = accessibility_.scrollArea(point);
+    const std::string first = accessibility_.scrollMark(point, area);
+    const bool cheap = !first.empty();
+    auto mark = [&] { return cheap ? accessibility_.scrollMark(point, area) : accessibility_.read().describe(); };
+    ScrollSettle settle(cheap ? first : mark());
     input::scroll(to, point, sideways ? sign * distance : 0, sideways ? 0 : sign * distance, seconds, cancelled_);
-    // Pages report their new position a little later than they show it.
-    std::string last = before;
-    for (int tries = 0; tries < 8 && !cancelled_(); ++tries) {
+    const auto deadline = Clock::now() + std::chrono::milliseconds(250);
+    while (Clock::now() < deadline && !cancelled_()) {
         pause(30);
-        const std::string now = accessibility_.read().describe();
-        if (now != before && now == last) break;
-        last = now;
+        if (settle.settled(mark())) break;
     }
+    // The one full read, of where the content came to rest.
     return screenAfter();
 }
 

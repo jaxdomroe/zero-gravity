@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -590,6 +591,54 @@ std::string Accessibility::text(int id) {
         };
         visit(target);
         return out;
+    }
+}
+
+::id Accessibility::scrollArea(CGPoint point) {
+    @autoreleasepool {
+        AXUIElementRef raw = nullptr;
+        const AXError error = AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)target_.application(),
+                                                               static_cast<float>(point.x), static_cast<float>(point.y), &raw);
+        ::id element = error == kAXErrorSuccess ? CFBridgingRelease(raw) : nil;
+        // Scroll areas carry scroll bars. A browser's page often has none, but it is what moves.
+        for (int depth = 0; depth < 30 && element; ++depth) {
+            const std::string role = toString(axValue(element, @"AXRole"));
+            if (role == "AXScrollArea" || role == "AXWebArea") return element;
+            if (role == "AXWindow") return nil;
+            element = axValue(element, @"AXParent");
+        }
+        return nil;
+    }
+}
+
+std::string Accessibility::scrollMark(CGPoint point, ::id area) {
+    @autoreleasepool {
+        std::string mark;
+        auto add = [&](::id value) {
+            if (!value) return;
+            CGPoint position;
+            if (CFGetTypeID((__bridge CFTypeRef)value) == AXValueGetTypeID() &&
+                AXValueGetValue((__bridge AXValueRef)value, kAXValueTypeCGPoint, &position))
+                mark += std::to_string(std::lround(position.x)) + "," + std::to_string(std::lround(position.y));
+            else
+                mark += toString(value);
+            mark += ';';
+        };
+        // What is under the point is replaced, or moves, when its content scrolls.
+        AXUIElementRef raw = nullptr;
+        if (AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)target_.application(), static_cast<float>(point.x),
+                                             static_cast<float>(point.y), &raw) == kAXErrorSuccess) {
+            ::id hit = CFBridgingRelease(raw);
+            mark += std::to_string(CFHash((__bridge CFTypeRef)hit)) + '@';
+            add(axValue(hit, @"AXPosition"));
+        }
+        if (area) {
+            add(axValue(axValue(area, @"AXVerticalScrollBar"), @"AXValue"));
+            add(axValue(axValue(area, @"AXHorizontalScrollBar"), @"AXValue"));
+            // Pages: the first thing on them moves with the content, unless it is pinned in place.
+            add(axValue([axValue(area, @"AXChildren") firstObject], @"AXPosition"));
+        }
+        return mark;
     }
 }
 

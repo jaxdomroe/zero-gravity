@@ -47,6 +47,13 @@ class Accessibility {
     /// Lists what is visible in the target app.
     Screen read();
 
+    /// The scroll area or page around a point, looked up once so that `scrollMark` stays cheap. nil if none.
+    id scrollArea(CGPoint point);
+
+    /// A few values that change when the content at a point scrolls, for a fraction of the cost of `read`.
+    /// Empty when the app does not say.
+    std::string scrollMark(CGPoint point, id area);
+
     /// Searches the whole window, including parts scrolled out of view.
     std::vector<Element> find(const std::string& query);
 
